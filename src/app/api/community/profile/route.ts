@@ -5,6 +5,7 @@ import { COMMUNITY_TAG_OPTIONS, communityName } from "@/lib/community";
 import {
   getCommunityProfile,
   getUserCommunity,
+  resolveCommunityName,
   setCommunityProfile,
 } from "@/lib/server/community-store";
 
@@ -29,10 +30,13 @@ export async function GET() {
 
   const admin = createAdminClient();
   const communityId = await getUserCommunity(admin, user.id);
-  const profile = await getCommunityProfile(admin, communityId);
+  const [profile, displayName] = await Promise.all([
+    getCommunityProfile(admin, communityId),
+    resolveCommunityName(admin, communityId),
+  ]);
   return NextResponse.json({
     community_id: communityId,
-    name: communityName(communityId),
+    name: displayName,
     ...profile,
     tag_options: COMMUNITY_TAG_OPTIONS,
   });

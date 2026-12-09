@@ -24,6 +24,7 @@ import {
   type PersonaProfile,
 } from "@/lib/app-options";
 import { BUILDING_OPTIONS } from "@/lib/grid";
+import { isManagementRole, roleLabel } from "@/lib/roles";
 import type { TaskEvidence } from "@/lib/types/db";
 
 const ROOM_HREF = "/#issues";
@@ -117,7 +118,12 @@ export default function MePage() {
     community_name: string;
     location_full: string;
     building: string;
+    role: string;
   } | null>(null);
+  const [role, setRole] = useState<string>("resident");
+  const [activationCode, setActivationCode] = useState("");
+  const [activationBusy, setActivationBusy] = useState(false);
+  const [activationNotice, setActivationNotice] = useState<string | null>(null);
   const [stats, setStats] = useState<{
     initiated: number;
     votes: number;
@@ -163,10 +169,17 @@ export default function MePage() {
         if (sessionResponse?.ok) {
           const sessionPayload = (await sessionResponse.json()) as {
             logged_in?: boolean;
-            user?: { community_id: string; community_name: string; location_full: string; building: string };
+            user?: {
+              community_id: string;
+              community_name: string;
+              location_full: string;
+              building: string;
+              role: string;
+            };
           };
           if (sessionPayload.logged_in && sessionPayload.user && active) {
             setSession(sessionPayload.user);
+            setRole(sessionPayload.user.role ?? "resident");
           }
         }
       } catch (reason) {
@@ -330,6 +343,35 @@ export default function MePage() {
     }
   }
 
+  async function activateOfficial() {
+    if (activationBusy) return;
+    const code = activationCode.trim();
+    if (!code) {
+      setActivationNotice("请输入邀请码。");
+      return;
+    }
+    setActivationBusy(true);
+    setActivationNotice(null);
+    try {
+      const response = await fetch("/api/me/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const payload = (await response.json()) as { role?: string; message?: string; error?: string };
+      if (!response.ok) throw new Error(payload.message ?? payload.error ?? "认证失败");
+      setRole(payload.role ?? role);
+      setActivationNotice(payload.message ?? "认证成功。");
+      setActivationCode("");
+      // 刷新页面，让顶部导航立即出现「工作台 · 管理端」入口
+      setTimeout(() => window.location.reload(), 800);
+    } catch (reason) {
+      setActivationNotice(reason instanceof Error ? reason.message : "认证失败");
+    } finally {
+      setActivationBusy(false);
+    }
+  }
+
   const today = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
   return (
@@ -394,6 +436,67 @@ export default function MePage() {
                   修改位置
                 </button>
               </div>
+            </section>
+
+            {/* 官方认证 */}
+            <section data-testid="official-verification" className="mt-5 rounded-3xl bg-white/85 p-5 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-medium text-stone-900">官方认证</h2>
+                  <p className="mt-1 text-xs leading-5 text-stone-500">
+                    所有账号默认是普通居民。居委会主任、物业协管员请在此输入官方邀请码完成身份认证；邀请码由居委会统一发放，请勿公开传播。
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] ${
+                    isManagementRole(role)
+                      ? "bg-teal-50 text-teal-800 ring-1 ring-teal-100"
+                      : "bg-stone-100 text-stone-500"
+                  }`}
+                >
+                  {isManagementRole(role) ? roleLabel(role) : "未认证"}
+                </span>
+              </div>
+
+              {isManagementRole(role) ? (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <span className="rounded-full bg-teal-50 px-3 py-1 text-xs text-teal-800 ring-1 ring-teal-100">
+                    ✓ 已认证：{roleLabel(role)}
+                  </span>
+                  <Link href="/console/admin" className="text-xs font-medium text-orange-700 hover:underline">
+                    进入治理台 →
+                  </Link>
+                </div>
+              ) : (
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    data-testid="activation-code-input"
+                    value={activationCode}
+                    onChange={(event) => {
+                      setActivationNotice(null);
+                      setActivationCode(event.target.value);
+                    }}
+                    maxLength={40}
+                    placeholder="输入官方邀请码，例如 YJ-ADMIN-2026"
+                    className="min-w-0 flex-1 rounded-xl border border-orange-200 px-3 py-2.5 text-sm outline-none focus:border-orange-400"
+                  />
+                  <button
+                    type="button"
+                    data-testid="activation-submit"
+                    onClick={() => void activateOfficial()}
+                    disabled={activationBusy || !activationCode.trim()}
+                    className="rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50"
+                  >
+                    {activationBusy ? "认证中…" : "激活官方身份"}
+                  </button>
+                </div>
+              )}
+
+              {activationNotice && (
+                <p className="mt-2 rounded-lg border border-teal-200 bg-teal-50 p-2.5 text-xs text-teal-800">
+                  {activationNotice}
+                </p>
+              )}
             </section>
 
             {/* 我的印记 */}
@@ -965,9 +1068,11 @@ export default function MePage() {
         </section>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
-          <Link href="/console/admin" className="rounded-xl border border-orange-100 bg-white/90 p-4 text-sm shadow-sm hover:border-orange-300">
-            去治理台看议题池与审核队列 →
-          </Link>
+          {isManagementRole(role) && (
+            <Link href="/console/admin" className="rounded-xl border border-orange-100 bg-white/90 p-4 text-sm shadow-sm hover:border-orange-300">
+              去治理台看议题池与审核队列 →
+            </Link>
+          )}
           <Link href="/kb" className="rounded-xl border border-orange-100 bg-white/90 p-4 text-sm shadow-sm hover:border-orange-300">
             去智库查看规范 / 案例 / 程序 →
           </Link>

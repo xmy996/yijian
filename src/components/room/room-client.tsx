@@ -2990,9 +2990,18 @@ export function RoomClient({ issueId }: { issueId: string }) {
         </p>
       )}
       {notice && (
-        <p data-testid="room-notice" className="mt-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800">
-          {notice}
-        </p>
+        <div
+          data-testid="room-notice"
+          className="mt-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800"
+        >
+          <p>{notice}</p>
+          <Link
+            href="/console/admin?ai=exhausted"
+            className="mt-1 inline-block text-xs font-medium underline"
+          >
+            若你是主持人，前往【系统设置 · AI 模型】配置 →
+          </Link>
+        </div>
       )}
 
       {draftOpen && (

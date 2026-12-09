@@ -1,15 +1,22 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { isCommunityId } from "@/lib/community";
-import { setUserCommunity } from "@/lib/server/community-store";
-import { setUserBuilding } from "@/lib/server/grid-store";
-import { getCommunityBuildings, isValidBuildingForCommunity } from "@/lib/grid-locations";
+import {
+  formatUserLocationAddress,
+  formatUserLocationShort,
+  normalizeUserLocationInput,
+} from "@/lib/community-settings";
+import { saveUserLocation } from "@/lib/server/location-store";
 
 /**
- * 保存用户的网格定位：所属小区（community_id）+ 楼栋。
- * 楼栋可选：只选小区不选楼栋也允许（此时只能看全小区级议题）。
- * 原子写入既有 audit_logs（community_selected / user_building），并补一条 location_selected 审计。
+ * 保存居民的网格定位：省 / 市 / 区 + 街道 / 社区 / 小区（手填）+ 楼栋（选填）。
+ *
+ * 设计要点（真实社区落地）：
+ * - 浏览器只能拿到经纬度，无法转成街道/社区/小区，因此这三层必须由居民或居委会手填。
+ * - 省 / 市 / 区 走 element-china-area-data 真实级联；街道 / 社区 / 小区 为文本输入。
+ * - 同一真实小区（同省市区 + 同名）的居民会收敛到同一个 community_id；新小区创建 custom 社区，
+ *   并把地址沉淀进 community_settings，便于后续居民被「历史小区联想」命中。
+ * - 所有写入走既有 audit_logs，不新增表、不迁移。
  */
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -18,50 +25,36 @@ export async function POST(request: Request) {
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 
-  let body: { community_id?: unknown; building?: unknown };
+  let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as { community_id?: unknown; building?: unknown };
+    body = (await request.json()) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "INVALID_JSON" }, { status: 400 });
   }
 
-  const communityId = typeof body.community_id === "string" ? body.community_id.trim() : "";
-  if (!isCommunityId(communityId)) {
-    return NextResponse.json({ error: "INVALID_COMMUNITY", message: "请选择一个有效的小区" }, { status: 400 });
-  }
-
-  const building = typeof body.building === "string" ? body.building.trim() : "";
-  if (building && !isValidBuildingForCommunity(communityId, building)) {
+  const normalized = normalizeUserLocationInput(body);
+  if (!normalized.ok) {
     return NextResponse.json(
-      { error: "INVALID_BUILDING", message: "所选楼栋不属于该小区，请重新选择" },
+      { error: "INVALID_INPUT", message: normalized.message },
       { status: 400 }
     );
   }
 
   const admin = createAdminClient();
   try {
-    await setUserCommunity(admin, user.id, communityId);
-    if (building) {
-      await setUserBuilding(admin, user.id, building);
-    }
+    const resolved = await saveUserLocation(admin, user.id, normalized.value);
+    return NextResponse.json({
+      ok: true,
+      community_id: resolved.community_id,
+      community_name: resolved.community_name,
+      building: resolved.building || null,
+      location_full: formatUserLocationAddress(resolved) || resolved.community_name,
+      location_short: formatUserLocationShort(resolved) || resolved.community_name,
+    });
   } catch (reason) {
     return NextResponse.json(
       { error: "LOCATION_SAVE_FAILED", message: reason instanceof Error ? reason.message : String(reason) },
       { status: 500 }
     );
   }
-
-  await admin.from("audit_logs").insert({
-    actor_id: user.id,
-    action: "location_selected",
-    target_type: "user",
-    target_id: user.id,
-    metadata: { community_id: communityId, building: building || null },
-  });
-
-  return NextResponse.json({
-    community_id: communityId,
-    building: building || null,
-    buildings: getCommunityBuildings(communityId),
-  });
 }

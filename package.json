@@ -8,12 +8,13 @@
     "start": "next start",
     "seed:cloud": "node seed-cloud.js",
     "seed:kb": "node seed-kb-cloud.js",
-    "test:stage": "node --test tests/stage-machine.test.ts tests/message-policy.test.ts tests/position-card.test.ts tests/kb-result.test.ts tests/consensus-threshold.test.ts tests/consensus-card.test.ts tests/stage3.test.ts tests/avatar.test.ts tests/community-dna.test.ts tests/resource-pool.test.ts tests/experience-card.test.ts tests/delegation.test.ts tests/sentiment.test.ts tests/covenant.test.ts tests/sandbox.test.ts tests/grid.test.ts tests/dissent.test.ts tests/ai-guard.test.ts tests/evidence.test.ts tests/optimistic.test.ts tests/auth-routes.test.ts tests/export-data.test.ts tests/notifications.test.ts tests/grid-import.test.ts tests/wechat.test.ts tests/privacy-community.test.ts tests/interest-depth.test.ts tests/frontline.test.ts tests/mediation-story.test.ts tests/undercurrent.test.ts tests/community-heroes.test.ts tests/case-templates.test.ts tests/share-poster.test.ts tests/grid-locations.test.ts tests/issue-conflict.test.ts tests/keyboard-offset.test.ts tests/model-config.test.ts tests/llm-routing.test.ts",
+    "test:stage": "node --test tests/stage-machine.test.ts tests/message-policy.test.ts tests/position-card.test.ts tests/kb-result.test.ts tests/consensus-threshold.test.ts tests/consensus-card.test.ts tests/stage3.test.ts tests/avatar.test.ts tests/community-dna.test.ts tests/resource-pool.test.ts tests/experience-card.test.ts tests/delegation.test.ts tests/sentiment.test.ts tests/covenant.test.ts tests/sandbox.test.ts tests/grid.test.ts tests/dissent.test.ts tests/ai-guard.test.ts tests/evidence.test.ts tests/optimistic.test.ts tests/auth-routes.test.ts tests/export-data.test.ts tests/notifications.test.ts tests/grid-import.test.ts tests/wechat.test.ts tests/privacy-community.test.ts tests/interest-depth.test.ts tests/frontline.test.ts tests/mediation-story.test.ts tests/undercurrent.test.ts tests/community-heroes.test.ts tests/case-templates.test.ts tests/share-poster.test.ts tests/grid-locations.test.ts tests/issue-conflict.test.ts tests/keyboard-offset.test.ts tests/model-config.test.ts tests/llm-routing.test.ts tests/roles-activation.test.ts tests/community-settings.test.ts",
     "test:acceptance": "node supabase/tests/run-acceptance.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.6.1",
     "@supabase/supabase-js": "^2.57.0",
+    "element-china-area-data": "^6.1.0",
     "next": "^15.5.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

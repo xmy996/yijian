@@ -1,5 +1,6 @@
 import type { createAdminClient } from "@/lib/supabase/admin";
-import { DEFAULT_COMMUNITY_ID } from "@/lib/community";
+import { DEFAULT_COMMUNITY_ID, communityName } from "@/lib/community";
+import type { CommunitySettings } from "@/lib/community-settings";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -131,3 +132,79 @@ export async function setCommunityProfile(
   });
   if (error) throw error;
 }
+
+/**
+ * 社区基础信息（管理员在【系统设置 - 社区基础信息】里填写）：
+ * 小区名称、全国省市区、街道/社区名、楼栋配置。
+ * 同样复用 audit_logs：最新一条 action=community_settings_updated 且 community_id 匹配的记录为准。
+ */
+export async function getCommunitySettings(
+  admin: Admin,
+  communityId: string
+): Promise<CommunitySettings> {
+  const { data } = await admin
+    .from("audit_logs")
+    .select("metadata, created_at")
+    .eq("action", "community_settings_updated")
+    .order("created_at", { ascending: false })
+    .limit(50);
+  for (const row of data ?? []) {
+    const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+    if (metadata.community_id !== communityId) continue;
+    const str = (key: string): string | null =>
+      typeof metadata[key] === "string" && (metadata[key] as string).trim() ? (metadata[key] as string).trim() : null;
+    return {
+      name: str("name"),
+      province: str("province"),
+      city: str("city"),
+      district: str("district"),
+      street: str("street"),
+      community_label: str("community_label"),
+      buildings: Array.isArray(metadata.buildings)
+        ? (metadata.buildings as unknown[]).filter((item): item is string => typeof item === "string")
+        : [],
+      updated_at: (row.created_at as string) ?? null,
+    };
+  }
+  return {
+    name: null,
+    province: null,
+    city: null,
+    district: null,
+    street: null,
+    community_label: null,
+    buildings: [],
+    updated_at: null,
+  };
+}
+
+export async function setCommunitySettings(
+  admin: Admin,
+  communityId: string,
+  actorId: string,
+  input: {
+    name: string;
+    province: string;
+    city: string;
+    district: string;
+    street: string;
+    community_label: string;
+    buildings: string[];
+  }
+) {
+  const { error } = await admin.from("audit_logs").insert({
+    actor_id: actorId,
+    action: "community_settings_updated",
+    target_type: "community",
+    target_id: null,
+    metadata: { community_id: communityId, ...input },
+  });
+  if (error) throw error;
+}
+
+/** 社区展示名：管理员配置的名称优先，否则回退到内置社区名。 */
+export async function resolveCommunityName(admin: Admin, communityId: string): Promise<string> {
+  const settings = await getCommunitySettings(admin, communityId);
+  return settings.name || communityName(communityId);
+}
+

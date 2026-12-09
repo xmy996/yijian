@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useKeyboardOffset } from "@/lib/use-keyboard-offset";
 import { useHoldToTalk } from "@/lib/use-hold-to-talk";
 import {
@@ -545,7 +546,15 @@ export function CompanionDrawer({
           )}
 
           {error && (
-            <p className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">{error}</p>
+            <div className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">
+              <p>{error}</p>
+              <Link
+                href="/console/admin?ai=exhausted"
+                className="mt-1 inline-block font-medium underline"
+              >
+                若你是主持人，前往【系统设置 · AI 模型】配置 →
+              </Link>
+            </div>
           )}
         </div>
 

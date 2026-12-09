@@ -13,6 +13,16 @@ const MANAGEMENT_ROLES = new Set(["admin", "facilitator", "committee"]);
 /** 小区选择弹窗「稍后再说」的当日记录 key，避免每次刷新都弹 */
 const DISMISS_KEY = "yijian.location.dismissed";
 
+interface SessionLocation {
+  province: string;
+  city: string;
+  district: string;
+  street: string;
+  community_label: string;
+  community_name: string;
+  building: string;
+}
+
 interface SessionUser {
   id: string;
   display_name: string;
@@ -23,6 +33,7 @@ interface SessionUser {
   building: string;
   location_short: string;
   location_full: string;
+  location: SessionLocation;
 }
 
 interface SessionPayload {
@@ -72,9 +83,9 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
     };
   }, []);
 
-  // 已登录但未绑定楼栋 → 首次弹出小区选择（当天已「稍后再说」则不重复弹）
+  // 已登录但尚未选择小区 → 首次弹出定位（当天已「稍后再说」则不重复弹）
   useEffect(() => {
-    if (loading || !user || user.building) return;
+    if (loading || !user || user.location?.community_name) return;
     let dismissed = false;
     try {
       dismissed = window.localStorage.getItem(DISMISS_KEY) === todayKey();
@@ -182,8 +193,7 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
         open={locationOpen}
         onClose={dismissLocation}
         onSaved={locationSaved}
-        initialCommunityId={user?.community_id}
-        initialBuilding={user?.building}
+        initialLocation={user?.location}
       />
     </>
   );

@@ -17,6 +17,7 @@ import {
 } from "@/lib/grid";
 import { getIssueScopeMap, getUserBuilding, setIssueScope } from "@/lib/server/grid-store";
 import { getCaseTemplate } from "@/lib/case-templates";
+import { getUserLocationAddress } from "@/lib/server/location-store";
 
 export async function GET() {
   const supabase = await createClient();
@@ -28,10 +29,11 @@ export async function GET() {
   }
 
   const admin = createAdminClient();
-  // 成员关系与所属社区互不依赖，先并发取回
-  const [{ data: memberships, error: membershipError }, communityId] = await Promise.all([
+  // 成员关系、所属社区、定位地址互不依赖，先并发取回
+  const [{ data: memberships, error: membershipError }, communityId, address] = await Promise.all([
     admin.from("issue_members").select("issue_id").eq("user_id", user.id),
     getUserCommunity(admin, user.id),
+    getUserLocationAddress(admin, user.id),
   ]);
   if (membershipError) {
     return NextResponse.json({ error: membershipError.message }, { status: 500 });
@@ -39,9 +41,15 @@ export async function GET() {
 
   const issueIds = (memberships ?? []).map((row) => row.issue_id as string);
   if (issueIds.length === 0) {
-    // 新用户还没有议题时，也要返回所属小区与楼栋，首页位置条才能正常显示
-    const userBuilding = await getUserBuilding(admin, user.id);
-    return NextResponse.json({ issues: [], community_id: communityId, user_building: userBuilding });
+    // 新用户还没有议题时，也要返回所属小区、楼栋与完整地址，首页位置条才能正常显示
+    return NextResponse.json({
+      issues: [],
+      community_id: communityId,
+      community_name: address.community_name,
+      user_building: address.building,
+      location_short: address.location_short,
+      location_full: address.location_full,
+    });
   }
 
   const [issuesResult, membersResult, bundlesResult] = await Promise.all([
@@ -107,7 +115,14 @@ export async function GET() {
       })
     );
 
-  return NextResponse.json({ issues, community_id: communityId, user_building: userBuilding });
+  return NextResponse.json({
+    issues,
+    community_id: communityId,
+    community_name: address.community_name,
+    user_building: userBuilding,
+    location_short: address.location_short,
+    location_full: address.location_full,
+  });
 }
 
 export async function POST(request: Request) {

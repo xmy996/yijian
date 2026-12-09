@@ -15,6 +15,8 @@ import {
   type EffectivenessData,
 } from "@/lib/effectiveness";
 import { HEAT_META } from "@/lib/sentiment";
+import { isManagementRole } from "@/lib/roles";
+import { SystemSettingsPanel } from "@/components/console/system-settings-panel";
 
 const STAGE_LABEL: Record<string, string> = {
   DRAFT: "草稿",
@@ -53,9 +55,13 @@ interface HealthItem {
 }
 
 export default function AdminConsolePage() {
-  const [tab, setTab] = useState<"issues" | "kb" | "community" | "effectiveness" | "health" | "alerts" | "export">(
+  const [tab, setTab] = useState<"issues" | "kb" | "community" | "settings" | "effectiveness" | "health" | "alerts" | "export">(
     "issues"
   );
+  const [access, setAccess] = useState<"checking" | "ok" | "denied">("checking");
+  const [communityNameState, setCommunityNameState] = useState("");
+  const [usingPlatformAi, setUsingPlatformAi] = useState(false);
+  const [aiExhausted, setAiExhausted] = useState(false);
   const [poolFilter, setPoolFilter] = useState<"active" | "archived" | "all">("active");
   const [stageFilter, setStageFilter] = useState("ALL");
   const [reviews, setReviews] = useState<Record<string, ReviewStatus>>({});
@@ -157,6 +163,46 @@ export default function AdminConsolePage() {
   const [resetName, setResetName] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
   const [blankResetBusy, setBlankResetBusy] = useState(false);
+
+  // 角色守卫 + API 引导：居民直达治理台给出无权提示；检测是否仍用平台默认额度
+  useEffect(() => {
+    let active = true;
+    fetch("/api/session", { cache: "no-store" })
+      .then(async (response) => (response.ok ? await response.json() : null))
+      .then((payload) => {
+        if (!active) return;
+        const role = payload?.logged_in ? (payload.user?.role as string | undefined) : null;
+        setAccess(isManagementRole(role) ? "ok" : "denied");
+      })
+      .catch(() => {
+        if (active) setAccess("denied");
+      });
+
+    fetch("/api/community/model-config", { cache: "no-store" })
+      .then(async (response) => (response.ok ? await response.json() : null))
+      .then((payload) => {
+        if (!active || !payload) return;
+        const configured = Boolean(payload.has_llm_key && payload.llm_base_url && payload.llm_model);
+        setUsingPlatformAi(!configured);
+      })
+      .catch(() => undefined);
+
+    // 支持从议见厅「AI 算力耗尽」卡片跳转过来
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("tab") === "settings") setTab("settings");
+      if (params.get("ai") === "exhausted") {
+        setAiExhausted(true);
+        setTab("settings");
+      }
+    } catch {
+      // 忽略 URL 解析失败
+    }
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function resetToBlank() {
     if (blankResetBusy) return;
@@ -699,10 +745,74 @@ export default function AdminConsolePage() {
     .slice()
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
+  // 权限守卫：非管理端角色不渲染任何治理台内容
+  if (access !== "ok") {
+    return (
+      <>
+        <AppNav mobileHidden={false} />
+        <main className="mx-auto max-w-md px-4 py-16">
+          {access === "checking" ? (
+            <p className="text-sm text-stone-500">正在校验权限…</p>
+          ) : (
+            <section className="rounded-2xl border border-orange-200 bg-white p-6 shadow-sm">
+              <h1 className="text-lg font-semibold text-stone-900">这里是管理端</h1>
+              <p className="mt-2 text-sm leading-6 text-stone-600">
+                治理台仅供居委会主任与物业协管员使用。如果你是本社区工作人员，请前往【我的 · 官方认证】输入邀请码完成身份认证。
+              </p>
+              <Link
+                href="/me"
+                data-testid="console-access-denied"
+                className="mt-4 inline-block rounded-xl bg-orange-600 px-4 py-2 text-sm font-medium text-white"
+              >
+                去【我的】完成官方认证
+              </Link>
+            </section>
+          )}
+        </main>
+      </>
+    );
+  }
+
   return (
     <>
       <AppNav mobileHidden={false} />
       <main className="mx-auto max-w-5xl px-4 pb-16 pt-5 sm:pt-8">
+        {usingPlatformAi && (
+          <div
+            data-testid="ai-default-banner"
+            className="mb-4 flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <span>💡 建议您配置专属的 AI 模型，以保证本社区议事数据的安全与独立额度。</span>
+            <button
+              type="button"
+              onClick={() => setTab("settings")}
+              className="shrink-0 self-start rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-medium text-white sm:self-auto"
+            >
+              去配置
+            </button>
+          </div>
+        )}
+        {aiExhausted && (
+          <div
+            data-testid="ai-exhausted-card"
+            className="mb-4 rounded-2xl border-2 border-rose-300 bg-rose-50 p-4"
+          >
+            <h2 className="text-sm font-semibold text-rose-900">AI 算力已耗尽</h2>
+            <p className="mt-1 text-xs leading-5 text-rose-800">
+              请社区管理员前往【系统设置 · AI 模型】填入您自己的 API Key，马上恢复使用。
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setAiExhausted(false);
+                setTab("settings");
+              }}
+              className="mt-3 rounded-lg bg-rose-700 px-4 py-2 text-xs font-medium text-white"
+            >
+              前往【系统设置 · AI 模型】
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <Link href="/" className="text-xs text-black/45 hover:text-black">
@@ -787,6 +897,18 @@ export default function AdminConsolePage() {
             }
           >
             社区建设
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("settings")}
+            data-testid="tab-settings"
+            className={
+              tab === "settings"
+                ? "border-b-2 border-stone-800 px-1 pb-2 font-medium text-stone-900"
+                : "px-1 pb-2 text-stone-500 hover:text-stone-800"
+            }
+          >
+            系统设置
           </button>
           <button
             type="button"
@@ -1574,53 +1696,15 @@ export default function AdminConsolePage() {
 
         {tab === "community" && (
           <section className="mt-4 space-y-4">
-            <div data-testid="blank-reset" className="rounded-2xl border border-rose-300 bg-rose-50/80 p-4 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="max-w-2xl">
-                  <h2 className="text-sm font-medium text-rose-950">一键清空测试数据 · 重置为空白社区</h2>
-                  <p className="mt-1 text-xs leading-5 text-rose-900/75">
-                    面见居委会主任前使用：清空当前社区的议题、消息、立场卡、方案包、谈拢卡、任务、社区专属案例和楼栋绑定，
-                    回到一个干净的处女社区。你的登录账号、全局政策知识和其他社区数据不会被删除。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  data-testid="submit-blank-reset"
-                  onClick={() => void resetToBlank()}
-                  disabled={blankResetBusy}
-                  className="rounded-xl border border-rose-400 bg-rose-700 px-4 py-2 text-xs font-medium text-white hover:bg-rose-800 disabled:opacity-50"
-                >
-                  {blankResetBusy ? "正在清空…" : "清空并重置为空白社区"}
-                </button>
-              </div>
-              <p className="mt-2 rounded-lg bg-white/70 p-2 text-[11px] leading-5 text-rose-900/70">
-                二次确认：需再次输入“清空”两个字。测试居民账号会保留，以便重新导入楼栋；清空后当前社区不再显示任何议题与消息。
-              </p>
-            </div>
-
-            <div data-testid="community-reset" className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-              <h2 className="text-sm font-medium">初始化全新社区</h2>
-              <p className="mt-1 text-xs leading-5 text-stone-500">
-                真实启用前使用一次：清除当前社区的演示议题、消息和楼栋绑定，换成一个干净的新社区。全局政策知识会保留。
-              </p>
-              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                <input
-                  value={resetName}
-                  onChange={(event) => setResetName(event.target.value)}
-                  maxLength={30}
-                  placeholder="输入新小区名称，例如：锦绣江南"
-                  className="min-w-0 flex-1 rounded-xl border border-stone-200 px-3 py-2 text-sm outline-none focus:border-orange-400"
-                />
-                <button
-                  type="button"
-                  data-testid="submit-community-reset"
-                  onClick={() => void resetCommunity()}
-                  disabled={resetBusy || resetName.trim().length < 2}
-                  className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-800 disabled:opacity-50"
-                >
-                  {resetBusy ? "正在初始化…" : "清空并创建新社区"}
-                </button>
-              </div>
+            <div className="rounded-2xl border border-stone-200 bg-white p-4 text-xs text-stone-500 shadow-sm">
+              数据导出与社区重置已迁移到独立的【系统设置 · 数据与安全】。
+              <button
+                type="button"
+                onClick={() => setTab("settings")}
+                className="ml-1 font-medium text-teal-800 underline"
+              >
+                前往系统设置 →
+              </button>
             </div>
 
             <div data-testid="grid-import" className="rounded-2xl border border-teal-200 bg-teal-50/60 p-4">
@@ -1895,138 +1979,6 @@ export default function AdminConsolePage() {
               </form>
             </div>
 
-            <div className="rounded-2xl border border-teal-100 bg-white/95 p-4 shadow-sm">
-              <h2 className="text-sm font-medium text-teal-800">AI 模型配置（自带密钥 BYOK）</h2>
-              <p className="mt-1 text-xs text-black/55">
-                支持所有兼容 OpenAI 格式的接口（如 DeepSeek、智谱、Kimi、通义千问等）。若配置此项，本社区所有 AI
-                交互将消耗你填写的 API 额度；若不填，则使用平台默认额度。
-                <span className="text-teal-700">
-                  密钥加密存储，仅服务端可解密，绝不会明文返回前端。
-                </span>
-              </p>
-              <p className="mt-1 text-[11px] text-black/40">
-                提示：Embedding 模型需输出 1024 维向量（与平台默认 BAAI/bge-m3 一致），否则知识库“查依据”将不可用。
-              </p>
-
-              <form onSubmit={saveModelConfig} className="mt-3 grid gap-3 sm:grid-cols-2">
-                <label className="block text-xs text-black/55">
-                  LLM Base URL
-                  <input
-                    value={modelInput.llm_base_url}
-                    placeholder="https://api.deepseek.com/v1"
-                    onChange={(e) => {
-                      setModelInput((p) => ({ ...p, llm_base_url: e.target.value }));
-                      setModelDirty((p) => ({ ...p, llm_base_url: true }));
-                    }}
-                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                </label>
-                <label className="block text-xs text-black/55">
-                  LLM API Key
-                  <input
-                    type="password"
-                    value={modelInput.llm_api_key}
-                    placeholder={modelConfig?.has_llm_key ? "留空则不修改现有密钥" : "sk-..."}
-                    onChange={(e) => {
-                      setModelInput((p) => ({ ...p, llm_api_key: e.target.value }));
-                      setModelDirty((p) => ({ ...p, llm_api_key: true }));
-                    }}
-                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                  <span className="mt-1 block text-[11px] text-black/40">
-                    {modelConfig?.has_llm_key ? `已配置（${modelConfig.llm_key_masked}）` : "未配置"}
-                  </span>
-                </label>
-                <label className="block text-xs text-black/55">
-                  LLM Model
-                  <input
-                    value={modelInput.llm_model}
-                    placeholder="deepseek-chat"
-                    onChange={(e) => {
-                      setModelInput((p) => ({ ...p, llm_model: e.target.value }));
-                      setModelDirty((p) => ({ ...p, llm_model: true }));
-                    }}
-                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                </label>
-                <label className="block text-xs text-black/55">
-                  Embedding Base URL
-                  <input
-                    value={modelInput.embedding_base_url}
-                    placeholder="https://api.siliconflow.cn/v1"
-                    onChange={(e) => {
-                      setModelInput((p) => ({ ...p, embedding_base_url: e.target.value }));
-                      setModelDirty((p) => ({ ...p, embedding_base_url: true }));
-                    }}
-                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                </label>
-                <label className="block text-xs text-black/55">
-                  Embedding API Key
-                  <input
-                    type="password"
-                    value={modelInput.embedding_api_key}
-                    placeholder={modelConfig?.has_embedding_key ? "留空则不修改现有密钥" : "sk-..."}
-                    onChange={(e) => {
-                      setModelInput((p) => ({ ...p, embedding_api_key: e.target.value }));
-                      setModelDirty((p) => ({ ...p, embedding_api_key: true }));
-                    }}
-                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                  <span className="mt-1 block text-[11px] text-black/40">
-                    {modelConfig?.has_embedding_key
-                      ? `已配置（${modelConfig.embedding_key_masked}）`
-                      : "未配置"}
-                  </span>
-                </label>
-                <label className="block text-xs text-black/55">
-                  Embedding Model
-                  <input
-                    value={modelInput.embedding_model}
-                    placeholder="BAAI/bge-m3"
-                    onChange={(e) => {
-                      setModelInput((p) => ({ ...p, embedding_model: e.target.value }));
-                      setModelDirty((p) => ({ ...p, embedding_model: true }));
-                    }}
-                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
-                  />
-                </label>
-
-                <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
-                  <button
-                    type="submit"
-                    disabled={modelBusy}
-                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
-                  >
-                    {modelBusy ? "正在保存…" : "保存配置"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={testModelConfig}
-                    disabled={modelTestBusy}
-                    className="rounded-lg border border-teal-200 bg-white px-4 py-2 text-xs font-medium text-teal-700 disabled:opacity-50"
-                  >
-                    {modelTestBusy ? "正在测试…" : "测试连通性"}
-                  </button>
-                  {modelNotice && <span className="text-xs text-teal-700">{modelNotice}</span>}
-                  {modelTestResult && (
-                    <span
-                      className={`text-xs ${modelTestResult.ok ? "text-emerald-600" : "text-red-600"}`}
-                    >
-                      {modelTestResult.ok
-                        ? "连接成功，配置可用"
-                        : `连接失败：${modelTestResult.error ?? "未知错误"}`}
-                    </span>
-                  )}
-                </div>
-              </form>
-              {modelConfig?.updated_at && (
-                <p className="mt-2 text-[11px] text-black/35">
-                  上次更新：{new Date(modelConfig.updated_at).toLocaleString("zh-CN")}
-                </p>
-              )}
-            </div>
-
             <div className="rounded-2xl border border-orange-100 bg-white/95 p-4 shadow-sm">
               <h2 className="text-sm font-medium">上传本社区专属知识</h2>
               <p className="mt-1 text-xs text-black/50">
@@ -2148,6 +2100,12 @@ export default function AdminConsolePage() {
               </div>
             </div>
           </section>
+        )}
+        {tab === "settings" && (
+          <SystemSettingsPanel
+            initialSection={aiExhausted ? "ai" : "basic"}
+            onCommunityNameChanged={setCommunityNameState}
+          />
         )}
       </main>
     </>

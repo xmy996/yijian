@@ -9,7 +9,6 @@ import { TEMPLATE_OPTIONS, templateLabel, type IssueListItem } from "@/lib/app-o
 import type { IssueStage } from "@/lib/stage-machine";
 import { BUILDING_OPTIONS, scopeLabel } from "@/lib/grid";
 import { CASE_TEMPLATES } from "@/lib/case-templates";
-import { fullLocationLabel, shortLocationLabel } from "@/lib/grid-locations";
 import { OnboardingTour } from "@/components/onboarding-tour";
 import { IssueListSkeleton } from "@/components/ui/skeleton";
 import type { ConflictItem } from "@/lib/issue-conflict";
@@ -131,14 +130,18 @@ export default function HomePage() {
           issues?: IssueListItem[];
           error?: string;
           community_id?: string;
+          community_name?: string;
           user_building?: string;
+          location_short?: string;
+          location_full?: string;
         };
         if (!response.ok) throw new Error(payload.error ?? "议题加载失败");
         if (active) {
           setIssues((payload.issues ?? []).filter((issue) => !issue.archived));
           if (payload.community_id) {
-            setLocationShort(shortLocationLabel(payload.community_id, payload.user_building));
-            setLocationFull(fullLocationLabel(payload.community_id, payload.user_building));
+            // 地址由服务端统一拼接（居民手填 > 社区配置 > 默认名），前端不再用假网格树计算
+            setLocationShort(payload.location_short ?? payload.community_name ?? null);
+            setLocationFull(payload.location_full ?? payload.community_name ?? null);
           }
         }
       })
