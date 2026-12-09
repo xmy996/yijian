@@ -36,6 +36,8 @@ interface CompanionResponse {
   persona_hints?: string[];
   memory_hit?: boolean;
   citations?: Citation[];
+  ai_unavailable?: boolean;
+  ai_message?: string | null;
   // 沙盘推演
   mode?: "sandbox";
   action?: "turn" | "conclude";
@@ -181,6 +183,9 @@ export function CompanionDrawer({
       });
       const payload = (await response.json()) as CompanionResponse;
       if (!response.ok) throw new Error(payload.message ?? payload.error ?? "议小伴暂时没有回应");
+      if (payload.ai_unavailable) {
+        setError(payload.ai_message ?? "当前社区未配置有效的 AI 模型，请主持人前往治理台配置自带的 API Key。");
+      }
       if (mode === "sandbox") {
         setTurns([
           ...nextTurns,
@@ -229,6 +234,9 @@ export function CompanionDrawer({
       });
       const payload = (await response.json()) as CompanionResponse;
       if (!response.ok) throw new Error(payload.message ?? payload.error ?? "议小伴暂时没有回应");
+      if (payload.ai_unavailable) {
+        setError(payload.ai_message ?? "当前社区未配置有效的 AI 模型，请主持人前往治理台配置自带的 API Key。");
+      }
       setSuggestion(payload.suggestion ?? "");
       setStrengths(payload.strengths ?? []);
       setRisks(payload.risks ?? []);

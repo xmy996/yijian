@@ -68,6 +68,21 @@ export function resolveIssueCommunity(issueId: string, issueCommunityMap: Map<st
   return issueCommunityMap.get(issueId) ?? DEFAULT_COMMUNITY_ID;
 }
 
+/**
+ * 议题级 AI 调用应使用“议题所属社区”的模型配置（BYOK）。
+ * 优先取议题显式归属；未设置时回落到当前用户所属社区，保证一定能解析到一个社区。
+ */
+export async function resolveCommunityForIssue(
+  admin: Admin,
+  issueId: string,
+  userId: string
+): Promise<string> {
+  const map = await getIssueCommunityMap(admin, [issueId]);
+  const explicit = map.get(issueId);
+  if (explicit) return explicit;
+  return getUserCommunity(admin, userId);
+}
+
 export interface CommunityProfile {
   description: string;
   tags: string[];

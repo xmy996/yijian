@@ -7,6 +7,7 @@ import { syncCovenant } from "@/lib/server/covenant";
 import { recordEvidence } from "@/lib/server/evidence";
 import { generateCommunityMemory } from "@/lib/community-memory";
 import { syncMediationStory } from "@/lib/server/mediation-story";
+import { resolveCommunityForIssue } from "@/lib/server/community-store";
 import { validateConsensusContent } from "@/lib/consensus-card";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -120,13 +121,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const days = issueMeta?.created_at
       ? Math.max(1, Math.ceil((Date.now() - new Date(issueMeta.created_at as string).getTime()) / 86400000))
       : 1;
-    memory = await generateCommunityMemory({
-      title: (issueMeta?.title as string | null) ?? "这次社区议事",
-      days,
-      hasConsensus: Boolean(consensus),
-      minorityCount: minorities,
-      stageNote: typeof body.note === "string" ? body.note : null,
-    });
+    const communityId = await resolveCommunityForIssue(admin, id, user.id);
+    memory = await generateCommunityMemory(
+      {
+        title: (issueMeta?.title as string | null) ?? "这次社区议事",
+        days,
+        hasConsensus: Boolean(consensus),
+        minorityCount: minorities,
+        stageNote: typeof body.note === "string" ? body.note : null,
+      },
+      communityId
+    );
     await admin.from("room_messages").insert({
       issue_id: id,
       sender_id: user.id,

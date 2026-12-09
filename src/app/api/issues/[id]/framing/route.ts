@@ -120,7 +120,9 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
         reasons: card.reasons,
         acceptable_boundaries: card.boundaries,
       })),
-    })
+    }),
+    undefined,
+    context.communityId
   );
 
   if (llm.data) {

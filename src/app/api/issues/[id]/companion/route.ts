@@ -1,13 +1,9 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
-import { chatJsonDetailed } from "@/lib/llm";
+import { chatJsonDetailed, isAiUnavailable, AI_UNAVAILABLE_MESSAGE } from "@/lib/llm";
 import { hasVerdictLanguage, inspectUserPrompt, pickShape } from "@/lib/ai-guard";
-import {
-  getIssueCommunityMap,
-  getUserCommunity,
-  resolveIssueCommunity,
-} from "@/lib/server/community-store";
+import { getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
 import { getIssueScope, getIssueScopeMap } from "@/lib/server/grid-store";
 import { sharesBuilding } from "@/lib/grid";
 import {
@@ -340,6 +336,7 @@ async function runSandbox(input: {
   action: "turn" | "conclude";
   message: string;
   history: HistoryTurn[];
+  communityId: string;
 }): Promise<NextResponse> {
   const difficulty = sandboxDifficulty(input.difficultyValue);
   const persona = sandboxPersona(
@@ -377,7 +374,7 @@ async function runSandbox(input: {
       "请基于真实对练记录，总结一套最终话术。",
     ].join("\n\n");
 
-    const outcome = await chatJsonDetailed(system, userPrompt);
+    const outcome = await chatJsonDetailed(system, userPrompt, undefined, input.communityId);
     const parsed = pickShape<{ suggestion: string; strengths: string[]; risks: string[] }>(outcome.data, {
       suggestion: "string",
       strengths: "string[]",
@@ -418,6 +415,8 @@ async function runSandbox(input: {
       fallback_reason:
         outcome.error ?? (outcome.data ? "生成模型未返回完整话术" : "生成模型暂不可用，已用规则版总结"),
       citations: [],
+      ai_unavailable: isAiUnavailable(outcome),
+      ai_message: isAiUnavailable(outcome) ? AI_UNAVAILABLE_MESSAGE : null,
     });
   }
 
@@ -448,7 +447,7 @@ async function runSandbox(input: {
     "请保持角色回应，并指出用户话术中的漏洞。",
   ].join("\n\n");
 
-  const outcome = await chatJsonDetailed(system, userPrompt);
+  const outcome = await chatJsonDetailed(system, userPrompt, undefined, input.communityId);
   const parsedTurn = pickShape<{ opponent_reply: string; critique: string[]; coach_tip: string }>(outcome.data, {
     opponent_reply: "string",
     critique: "string[]",
@@ -490,6 +489,8 @@ async function runSandbox(input: {
     fallback_reason:
       outcome.error ?? (outcome.data ? "生成模型未返回完整回应" : "生成模型暂不可用，已切换规则版对练"),
     citations: [],
+    ai_unavailable: isAiUnavailable(outcome),
+    ai_message: isAiUnavailable(outcome) ? AI_UNAVAILABLE_MESSAGE : null,
   });
 }
 
@@ -562,6 +563,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       action,
       message,
       history,
+      communityId: context.communityId,
     });
   }
 
@@ -591,7 +593,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const admin = createAdminClient();
-  const communityId = await getUserCommunity(admin, context.userId);
+  const communityId = context.communityId;
   const memory = await retrieveCommunityMemory(admin, communityId, id, message);
   const memoryQuestion = isMemoryQuestion(message);
 
@@ -694,7 +696,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     "请先接住情绪，再给出一条可执行的沟通建议，并写一段可直接发到议见厅的话术草稿。不要替用户发送。",
   ].join("\n\n");
 
-  const outcome = await chatJsonDetailed(system, userPrompt);
+  const outcome = await chatJsonDetailed(system, userPrompt, undefined, communityId);
   const parsedChat = pickShape<{ counterpart_summary: string; reply: string; suggestion: string }>(
     outcome.data,
     { counterpart_summary: "string", reply: "string", suggestion: "string" }
@@ -739,5 +741,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     persona_hints: personaHints,
     memory_hit: memory.hits.length > 0,
     citations: [],
+    ai_unavailable: isAiUnavailable(outcome),
+    ai_message: isAiUnavailable(outcome) ? AI_UNAVAILABLE_MESSAGE : null,
   });
 }

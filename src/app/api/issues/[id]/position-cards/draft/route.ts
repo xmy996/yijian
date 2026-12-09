@@ -54,7 +54,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const { draft, source, fallback_reason } = await translatePositionCardWithLLm(
     rawText,
-    (negotiation?.expression_style as string | undefined) ?? undefined
+    (negotiation?.expression_style as string | undefined) ?? undefined,
+    context.communityId
   );
 
   const { data: card, error } = await admin

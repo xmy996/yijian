@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
-import { getUserCommunity } from "@/lib/server/community-store";
 import { buildKbResponse, mergeKbRows, type KbLayer, type KbResultRow } from "@/lib/kb";
 import { embedQuery } from "@/lib/embeddings";
 
@@ -40,10 +39,8 @@ export async function POST(request: Request) {
   let rows: KbResultRow[] = [];
   let retrieval: "vector" | "keyword_fallback" = "keyword_fallback";
 
-  const [communityId, embedding] = await Promise.all([
-    getUserCommunity(admin, context.userId),
-    embedQuery(query),
-  ]);
+  const communityId = context.communityId;
+  const embedding = await embedQuery(query, communityId);
   if (embedding) {
     const { data, error } = await admin.rpc("match_kb_entries", {
       query_embedding: `[${embedding.join(",")}]`,

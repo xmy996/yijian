@@ -78,6 +78,37 @@ export default function AdminConsolePage() {
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoNotice, setDemoNotice] = useState<string | null>(null);
   const [demoIssueId, setDemoIssueId] = useState<string | null>(null);
+  const [modelConfig, setModelConfig] = useState<{
+    llm_base_url: string | null;
+    llm_model: string | null;
+    has_llm_key: boolean;
+    llm_key_masked: string | null;
+    embedding_base_url: string | null;
+    embedding_model: string | null;
+    has_embedding_key: boolean;
+    embedding_key_masked: string | null;
+    updated_at: string | null;
+  } | null>(null);
+  const [modelInput, setModelInput] = useState({
+    llm_base_url: "",
+    llm_api_key: "",
+    llm_model: "",
+    embedding_base_url: "",
+    embedding_api_key: "",
+    embedding_model: "",
+  });
+  const [modelDirty, setModelDirty] = useState({
+    llm_base_url: false,
+    llm_api_key: false,
+    llm_model: false,
+    embedding_base_url: false,
+    embedding_api_key: false,
+    embedding_model: false,
+  });
+  const [modelBusy, setModelBusy] = useState(false);
+  const [modelTestBusy, setModelTestBusy] = useState(false);
+  const [modelNotice, setModelNotice] = useState<string | null>(null);
+  const [modelTestResult, setModelTestResult] = useState<{ ok: boolean; error: string | null } | null>(null);
   const [effectiveness, setEffectiveness] = useState<EffectivenessData | null>(null);
   const [effLoading, setEffLoading] = useState(false);
   const [pool, setPool] = useState<{
@@ -399,6 +430,120 @@ export default function AdminConsolePage() {
       active = false;
     };
   }, [tab, refreshKey]);
+
+  useEffect(() => {
+    if (tab !== "community") return;
+    let active = true;
+    void fetch("/api/community/model-config")
+      .then(async (response) => {
+        if (!response.ok) return;
+        const payload = (await response.json()) as {
+          llm_base_url: string | null;
+          llm_model: string | null;
+          has_llm_key: boolean;
+          llm_key_masked: string | null;
+          embedding_base_url: string | null;
+          embedding_model: string | null;
+          has_embedding_key: boolean;
+          embedding_key_masked: string | null;
+          updated_at: string | null;
+        };
+        if (!active) return;
+        setModelConfig(payload);
+        // 只回填非敏感字段；密钥输入框保持空，用旁边掩码提示展示“已配置”，
+        // 绝不能把掩码字符串写进 input value 再当成真实 key 保存/测试。
+        setModelInput((prev) => ({
+          ...prev,
+          llm_base_url: payload.llm_base_url ?? "",
+          llm_model: payload.llm_model ?? "",
+          embedding_base_url: payload.embedding_base_url ?? "",
+          embedding_model: payload.embedding_model ?? "",
+          llm_api_key: "",
+          embedding_api_key: "",
+        }));
+        setModelDirty({
+          llm_base_url: false,
+          llm_api_key: false,
+          llm_model: false,
+          embedding_base_url: false,
+          embedding_api_key: false,
+          embedding_model: false,
+        });
+        setModelTestResult(null);
+      })
+      .catch(() => {
+        // 模型配置读取失败不影响社区名片
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, refreshKey]);
+
+  async function saveModelConfig(event: FormEvent) {
+    event.preventDefault();
+    setModelBusy(true);
+    setModelNotice(null);
+    try {
+      const body: Record<string, string> = {};
+      (Object.keys(modelDirty) as (keyof typeof modelDirty)[]).forEach((key) => {
+        if (modelDirty[key] && modelInput[key].trim()) body[key] = modelInput[key].trim();
+      });
+      const response = await fetch("/api/community/model-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        config?: typeof modelConfig;
+      };
+      if (!response.ok) throw new Error(payload.message ?? payload.error ?? "保存失败");
+      if (payload.config) setModelConfig(payload.config);
+      setModelDirty({
+        llm_base_url: false,
+        llm_api_key: false,
+        llm_model: false,
+        embedding_base_url: false,
+        embedding_api_key: false,
+        embedding_model: false,
+      });
+      setModelInput((prev) => ({ ...prev, llm_api_key: "", embedding_api_key: "" }));
+      setModelNotice("AI 模型配置已保存。本社区后续所有 AI 交互将优先使用你填写的接口与额度。");
+    } catch (reason) {
+      setModelNotice(reason instanceof Error ? reason.message : "保存失败");
+    } finally {
+      setModelBusy(false);
+    }
+  }
+
+  async function testModelConfig() {
+    setModelTestBusy(true);
+    setModelTestResult(null);
+    setModelNotice(null);
+    try {
+      const body: Record<string, string> = {};
+      // 用户在 key 框输入了新值 → 用新值测；否则服务端用已保存（解密后）的配置测
+      if (modelDirty.llm_api_key && modelInput.llm_api_key.trim()) {
+        body.llm_api_key = modelInput.llm_api_key.trim();
+      }
+      if (modelDirty.llm_base_url) body.llm_base_url = modelInput.llm_base_url.trim();
+      if (modelDirty.llm_model) body.llm_model = modelInput.llm_model.trim();
+      const response = await fetch("/api/community/model-config/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const payload = (await response.json()) as { ok: boolean; error: string | null; latency_ms?: number };
+      if (!response.ok) throw new Error(payload.error ?? "测试失败");
+      setModelTestResult({ ok: payload.ok, error: payload.error });
+    } catch (reason) {
+      setModelTestResult({ ok: false, error: reason instanceof Error ? reason.message : "测试失败" });
+    } finally {
+      setModelTestBusy(false);
+    }
+  }
 
   async function savePool(event: FormEvent) {
     event.preventDefault();
@@ -1748,6 +1893,138 @@ export default function AdminConsolePage() {
                   <span className="text-[11px] text-black/40">数据写入 audit_logs，不新增数据表。</span>
                 </div>
               </form>
+            </div>
+
+            <div className="rounded-2xl border border-teal-100 bg-white/95 p-4 shadow-sm">
+              <h2 className="text-sm font-medium text-teal-800">AI 模型配置（自带密钥 BYOK）</h2>
+              <p className="mt-1 text-xs text-black/55">
+                支持所有兼容 OpenAI 格式的接口（如 DeepSeek、智谱、Kimi、通义千问等）。若配置此项，本社区所有 AI
+                交互将消耗你填写的 API 额度；若不填，则使用平台默认额度。
+                <span className="text-teal-700">
+                  密钥加密存储，仅服务端可解密，绝不会明文返回前端。
+                </span>
+              </p>
+              <p className="mt-1 text-[11px] text-black/40">
+                提示：Embedding 模型需输出 1024 维向量（与平台默认 BAAI/bge-m3 一致），否则知识库“查依据”将不可用。
+              </p>
+
+              <form onSubmit={saveModelConfig} className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs text-black/55">
+                  LLM Base URL
+                  <input
+                    value={modelInput.llm_base_url}
+                    placeholder="https://api.deepseek.com/v1"
+                    onChange={(e) => {
+                      setModelInput((p) => ({ ...p, llm_base_url: e.target.value }));
+                      setModelDirty((p) => ({ ...p, llm_base_url: true }));
+                    }}
+                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </label>
+                <label className="block text-xs text-black/55">
+                  LLM API Key
+                  <input
+                    type="password"
+                    value={modelInput.llm_api_key}
+                    placeholder={modelConfig?.has_llm_key ? "留空则不修改现有密钥" : "sk-..."}
+                    onChange={(e) => {
+                      setModelInput((p) => ({ ...p, llm_api_key: e.target.value }));
+                      setModelDirty((p) => ({ ...p, llm_api_key: true }));
+                    }}
+                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                  <span className="mt-1 block text-[11px] text-black/40">
+                    {modelConfig?.has_llm_key ? `已配置（${modelConfig.llm_key_masked}）` : "未配置"}
+                  </span>
+                </label>
+                <label className="block text-xs text-black/55">
+                  LLM Model
+                  <input
+                    value={modelInput.llm_model}
+                    placeholder="deepseek-chat"
+                    onChange={(e) => {
+                      setModelInput((p) => ({ ...p, llm_model: e.target.value }));
+                      setModelDirty((p) => ({ ...p, llm_model: true }));
+                    }}
+                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </label>
+                <label className="block text-xs text-black/55">
+                  Embedding Base URL
+                  <input
+                    value={modelInput.embedding_base_url}
+                    placeholder="https://api.siliconflow.cn/v1"
+                    onChange={(e) => {
+                      setModelInput((p) => ({ ...p, embedding_base_url: e.target.value }));
+                      setModelDirty((p) => ({ ...p, embedding_base_url: true }));
+                    }}
+                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </label>
+                <label className="block text-xs text-black/55">
+                  Embedding API Key
+                  <input
+                    type="password"
+                    value={modelInput.embedding_api_key}
+                    placeholder={modelConfig?.has_embedding_key ? "留空则不修改现有密钥" : "sk-..."}
+                    onChange={(e) => {
+                      setModelInput((p) => ({ ...p, embedding_api_key: e.target.value }));
+                      setModelDirty((p) => ({ ...p, embedding_api_key: true }));
+                    }}
+                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                  <span className="mt-1 block text-[11px] text-black/40">
+                    {modelConfig?.has_embedding_key
+                      ? `已配置（${modelConfig.embedding_key_masked}）`
+                      : "未配置"}
+                  </span>
+                </label>
+                <label className="block text-xs text-black/55">
+                  Embedding Model
+                  <input
+                    value={modelInput.embedding_model}
+                    placeholder="BAAI/bge-m3"
+                    onChange={(e) => {
+                      setModelInput((p) => ({ ...p, embedding_model: e.target.value }));
+                      setModelDirty((p) => ({ ...p, embedding_model: true }));
+                    }}
+                    className="mt-1 w-full rounded-lg border border-teal-100 bg-white px-3 py-2 text-sm outline-none focus:border-teal-400"
+                  />
+                </label>
+
+                <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={modelBusy}
+                    className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    {modelBusy ? "正在保存…" : "保存配置"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={testModelConfig}
+                    disabled={modelTestBusy}
+                    className="rounded-lg border border-teal-200 bg-white px-4 py-2 text-xs font-medium text-teal-700 disabled:opacity-50"
+                  >
+                    {modelTestBusy ? "正在测试…" : "测试连通性"}
+                  </button>
+                  {modelNotice && <span className="text-xs text-teal-700">{modelNotice}</span>}
+                  {modelTestResult && (
+                    <span
+                      className={`text-xs ${modelTestResult.ok ? "text-emerald-600" : "text-red-600"}`}
+                    >
+                      {modelTestResult.ok
+                        ? "连接成功，配置可用"
+                        : `连接失败：${modelTestResult.error ?? "未知错误"}`}
+                    </span>
+                  )}
+                </div>
+              </form>
+              {modelConfig?.updated_at && (
+                <p className="mt-2 text-[11px] text-black/35">
+                  上次更新：{new Date(modelConfig.updated_at).toLocaleString("zh-CN")}
+                </p>
+              )}
             </div>
 
             <div className="rounded-2xl border border-orange-100 bg-white/95 p-4 shadow-sm">

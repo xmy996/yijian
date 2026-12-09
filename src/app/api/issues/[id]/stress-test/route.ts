@@ -79,7 +79,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       boundaries: normalizeBoundaries(card.acceptable_boundaries),
     };
   } else if (typeof body.raw_text === "string" && body.raw_text.trim()) {
-    const parsed = await translatePositionCardWithLLm(body.raw_text, profile.expression_style);
+    const parsed = await translatePositionCardWithLLm(body.raw_text, profile.expression_style, context.communityId);
     target = {
       id: "draft",
       author_name: context.displayName,
@@ -96,7 +96,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const convergence = evaluateConvergence({ nodes: map?.nodes ?? [], cards });
-  const stress = await buildStressTestWithLLm({ card: target, signals: convergence.signals, profile });
+  const stress = await buildStressTestWithLLm(
+    { card: target, signals: convergence.signals, profile },
+    context.communityId
+  );
 
   await admin.from("audit_logs").insert({
     actor_id: context.userId,

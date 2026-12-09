@@ -95,7 +95,9 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 
   const result = await chatJsonDetailed(
     "你是社区议事的信息整理助手。只把议题中需要博弈的利益点整理成 4 个可量化指标，不评价谁对谁错、不给方案。输出 JSON：{\"metrics\":[{\"id\":\"英文蛇形\",\"label\":\"中文指标名\",\"unit\":\"元|%|天|小时|分贝|个|年\",\"min\":数字,\"max\":数字,\"step\":数字,\"default_value\":数字,\"description\":\"一句话说明\"}]}。指标必须具体到金额、比例、天数或年限。",
-    `议题：${title}\n模板：${templateType ?? "通用"}\n请给出 4 个最能体现双方利益差距的量化指标，单位只能从给定集合中选择。`
+    `议题：${title}\n模板：${templateType ?? "通用"}\n请给出 4 个最能体现双方利益差距的量化指标，单位只能从给定集合中选择。`,
+    undefined,
+    context.communityId
   );
   if (result.data) {
     const parsed = normalizeMetricDefinitions(result.data.metrics);

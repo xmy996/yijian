@@ -19,17 +19,22 @@ export function fallbackCommunityMemory(input: {
   };
 }
 
-export async function generateCommunityMemory(input: {
-  title: string;
-  days: number;
-  hasConsensus: boolean;
-  minorityCount: number;
-  stageNote?: string | null;
-}): Promise<CommunityMemory> {
+export async function generateCommunityMemory(
+  input: {
+    title: string;
+    days: number;
+    hasConsensus: boolean;
+    minorityCount: number;
+    stageNote?: string | null;
+  },
+  communityId?: string
+): Promise<CommunityMemory> {
   const fallback = fallbackCommunityMemory(input);
   const result = await chatJsonDetailed(
     "你是社区记忆的记录者。根据一次社区议事的结果，写一段克制、温暖、不煽情的社区大事记。不要宣布谁对谁错，不要虚构未发生的事实。输出 JSON：{\"title\":\"短标题\",\"poem\":\"80-120字的大事记\",\"closing\":\"一句给社区的话\"}。",
-    `议题：${input.title}\n持续：${input.days} 天\n是否达成共识：${input.hasConsensus ? "是" : "否"}\n未采纳的少数意见数量：${input.minorityCount}\n补充：${input.stageNote ?? "无"}`
+    `议题：${input.title}\n持续：${input.days} 天\n是否达成共识：${input.hasConsensus ? "是" : "否"}\n未采纳的少数意见数量：${input.minorityCount}\n补充：${input.stageNote ?? "无"}`,
+    undefined,
+    communityId
   );
   if (!result.data) return fallback;
   const data = result.data;

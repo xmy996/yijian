@@ -51,11 +51,14 @@ export function fallbackRoadmap(templateType: string | null, title: string): Ice
   };
 }
 
-export async function generateRoadmap(input: {
-  templateType: string | null;
-  title: string;
-  cases: Array<{ title: string; content: string }>;
-}): Promise<{ roadmap: IcebreakerRoadmap; source: "llm" | "rule_fallback"; reason: string | null }> {
+export async function generateRoadmap(
+  input: {
+    templateType: string | null;
+    title: string;
+    cases: Array<{ title: string; content: string }>;
+  },
+  communityId?: string
+): Promise<{ roadmap: IcebreakerRoadmap; source: "llm" | "rule_fallback"; reason: string | null }> {
   const fallback = fallbackRoadmap(input.templateType, input.title);
   if (input.cases.length === 0) {
     return { roadmap: fallback, source: "rule_fallback", reason: "知识库暂无可溯源案例，使用通用谈判路线图" };
@@ -64,7 +67,9 @@ export async function generateRoadmap(input: {
     "你是社区谈判案例的解构者。根据给定案例，提炼一条可借鉴的“利益妥协路线图”，不要编造案例中不存在的事实，不宣布谁对谁错。输出 JSON：{\"headline\":\"案例标题\",\"deadlock\":\"当时的死结\",\"steps\":[{\"action\":\"做法\",\"detail\":\"具体数字或条件\"}],\"takeaway\":\"一句可迁移的经验\"}。steps 必须是 3 步。",
     `当前议题：${input.title}\n类型：${input.templateType ?? "通用"}\n参考案例：\n${input.cases
       .map((item, index) => `${index + 1}. ${item.title}\n${item.content.slice(0, 500)}`)
-      .join("\n\n")}`
+      .join("\n\n")}`,
+    undefined,
+    communityId
   );
   if (!result.data) {
     return { roadmap: fallback, source: "rule_fallback", reason: result.error };

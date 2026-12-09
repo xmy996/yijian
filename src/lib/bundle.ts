@@ -201,10 +201,13 @@ const BUNDLE_SYSTEM = `你是“议见”平台的方案组合智能体 agent_bu
  * 条件必须精确匹配已发布立场卡原文、basis 必须命中真实知识库条目、禁止推荐字段。
  * 校验不通过或 AI 不可用时，回退到规则组合并标注 fallback_reason，绝不把不可信方案写入数据库。
  */
-export async function composeBundlesWithLLm(input: {
-  cards: BundleCardInput[];
-  entries: BundleBasisEntry[];
-}): Promise<BundleLlmResult> {
+export async function composeBundlesWithLLm(
+  input: {
+    cards: BundleCardInput[];
+    entries: BundleBasisEntry[];
+  },
+  communityId?: string
+): Promise<BundleLlmResult> {
   const allowedConditionKeys = new Set<string>();
   for (const card of input.cards) {
     for (const boundary of card.boundaries) {
@@ -227,7 +230,9 @@ export async function composeBundlesWithLLm(input: {
         acceptable_boundaries: card.boundaries,
       })),
       kb_entries: input.entries.map((entry) => ({ entry_id: entry.id, title: entry.title ?? "" })),
-    })
+    }),
+    undefined,
+    communityId
   );
 
   if (result.data) {

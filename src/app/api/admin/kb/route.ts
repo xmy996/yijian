@@ -57,7 +57,7 @@ export async function POST(request: Request) {
   }
 
   const communityId = await getUserCommunity(admin, user.id);
-  const embedding = await embedQuery(`${title} ${content}`.slice(0, 2000));
+  const embedding = await embedQuery(`${title} ${content}`.slice(0, 2000), communityId);
 
   const { data: entry, error } = await admin
     .from("kb_entries")

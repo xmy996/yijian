@@ -371,12 +371,27 @@ export function RoomClient({ issueId }: { issueId: string }) {
     setMascotState("thinking");
     try {
       const response = await fetch(`/api/issues/${issueId}/messages/summary`, { cache: "no-store" });
-      const payload = (await response.json()) as { summary?: string; source?: string; error?: string };
-      if (!response.ok || !payload.summary) throw new Error(payload.error ?? "总结生成失败");
-      setSummaryText(payload.summary);
-      setMascotSpeech(payload.summary);
-      setMascotSpeechKey(`summary-${Date.now()}`);
-      setMascotState("speaking");
+      const payload = (await response.json()) as {
+        summary?: string;
+        source?: string;
+        error?: string;
+        ai_unavailable?: boolean;
+        ai_message?: string | null;
+      };
+      if (!response.ok) throw new Error(payload.error ?? "总结生成失败");
+      if (payload.ai_unavailable) {
+        // 平台/社区 AI 不可用：优雅提示，不白屏；仍展示不编造的兜底统计
+        setNotice(payload.ai_message ?? "当前社区未配置有效的 AI 模型，请主持人前往治理台配置自带的 API Key。");
+        if (payload.summary) setSummaryText(payload.summary);
+        setMascotState("idle");
+      } else if (payload.summary) {
+        setSummaryText(payload.summary);
+        setMascotSpeech(payload.summary);
+        setMascotSpeechKey(`summary-${Date.now()}`);
+        setMascotState("speaking");
+      } else {
+        throw new Error("总结生成失败");
+      }
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "小议暂时没法划重点，请稍后再试。");
       setMascotState("idle");

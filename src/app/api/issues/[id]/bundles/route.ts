@@ -9,8 +9,12 @@ import { generateNpcVoice } from "@/lib/npc-voice";
 import { getIssueBudgets } from "@/lib/server/resource-store";
 import { estimateBundleBudget } from "@/lib/resource-pool";
 
-async function retrieveCaseEntries(admin: ReturnType<typeof createAdminClient>, title: string): Promise<BundleBasisEntry[]> {
-  const embedding = await embedQuery(`${title} 社区议事 案例`);
+async function retrieveCaseEntries(
+  admin: ReturnType<typeof createAdminClient>,
+  title: string,
+  communityId: string
+): Promise<BundleBasisEntry[]> {
+  const embedding = await embedQuery(`${title} 社区议事 案例`, communityId);
   if (!embedding) return [];
   const { data, error } = await admin.rpc("match_kb_entries", {
     query_embedding: `[${embedding.join(",")}]`,
@@ -143,8 +147,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     boundaries: normalizeBoundaries(row.acceptable_boundaries),
   }));
 
-  const entries = await retrieveCaseEntries(admin, (issue?.title as string) ?? "议题");
-  const composed = await composeBundlesWithLLm({ cards, entries });
+  const entries = await retrieveCaseEntries(admin, (issue?.title as string) ?? "议题", context.communityId);
+  const composed = await composeBundlesWithLLm({ cards, entries }, context.communityId);
   if (!composed.ok || composed.bundles.length < 2) {
     return NextResponse.json(
       {
@@ -239,12 +243,15 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   });
 
   // 强制引入被忽略的第三方：让 AI 扮演缺席方，对刚生成的方案提出尖锐追问
-  const npc = await generateNpcVoice({
-    templateType: (issue?.template_type as string | null) ?? null,
-    title: (issue?.title as string | null) ?? "社区议题",
-    bundleLabels: inserted.map((bundle) => String(bundle.bundle_label ?? "方案包")),
-    positions: (cardRows ?? []).map((row) => String(row.position ?? "")).filter(Boolean),
-  });
+  const npc = await generateNpcVoice(
+    {
+      templateType: (issue?.template_type as string | null) ?? null,
+      title: (issue?.title as string | null) ?? "社区议题",
+      bundleLabels: inserted.map((bundle) => String(bundle.bundle_label ?? "方案包")),
+      positions: (cardRows ?? []).map((row) => String(row.position ?? "")).filter(Boolean),
+    },
+    context.communityId
+  );
   const npcMessage = await admin
     .from("room_messages")
     .insert({

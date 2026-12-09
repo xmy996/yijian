@@ -115,7 +115,9 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 
   const llm = await chatJsonDetailed(
     "你是社区议事主持人小议。你只能把程序已经算好的折中台阶解释为温和、直白的居民话术，不评价谁对谁错，不推荐选项，不替任何一方接受。输出 JSON：{\"host_note\":\"80字以内说明\"}。不要创造新的金额、比例、补贴政策和历史事实，host_note 中不要出现阿拉伯数字。",
-    `真实差距：${gap.label}，最低 ${gap.min}${gap.unit}，最高 ${gap.max}${gap.unit}，差距 ${gap.gap}${gap.unit}。\n僵局依据：${loop.reason}。\n可选台阶：${options.map((option) => `${option.title}：${option.detail}`).join("\n")}\n请只写一段说明：这些是可以拒绝的讨论台阶，各方可自行选择或另提条件。`
+    `真实差距：${gap.label}，最低 ${gap.min}${gap.unit}，最高 ${gap.max}${gap.unit}，差距 ${gap.gap}${gap.unit}。\n僵局依据：${loop.reason}。\n可选台阶：${options.map((option) => `${option.title}：${option.detail}`).join("\n")}\n请只写一段说明：这些是可以拒绝的讨论台阶，各方可自行选择或另提条件。`,
+    undefined,
+    context.communityId
   );
   const candidate = typeof llm.data?.host_note === "string" ? llm.data.host_note.trim().replace(/\s+/g, " ").slice(0, 160) : "";
   if (candidate && !/\d/.test(candidate)) {

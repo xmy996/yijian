@@ -108,7 +108,8 @@ const TRANSLATOR_SYSTEM = `你是“议见”平台的立场卡整理智能体 a
  */
 export async function translatePositionCardWithLLm(
   rawText: string,
-  expressionStyle?: string
+  expressionStyle?: string,
+  communityId?: string
 ): Promise<TranslatorResult> {
   const rule = translatePositionCard(rawText);
   const result = await chatJsonDetailed(
@@ -116,7 +117,9 @@ export async function translatePositionCardWithLLm(
     JSON.stringify({
       raw_text: rawText,
       expression_style: expressionStyle ?? "未设置",
-    })
+    }),
+    undefined,
+    communityId
   );
 
   if (!result.data) {

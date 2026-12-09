@@ -49,11 +49,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     source_ref: (row.source_ref as string) ?? "",
   }));
 
-  const result = await generateRoadmap({
-    templateType,
-    title,
-    cases: cases.map((item) => ({ title: item.title, content: item.content })),
-  });
+  const result = await generateRoadmap(
+    {
+      templateType,
+      title,
+      cases: cases.map((item) => ({ title: item.title, content: item.content })),
+    },
+    context.communityId
+  );
 
   await admin.from("audit_logs").insert({
     actor_id: context.userId,

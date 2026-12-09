@@ -65,6 +65,19 @@ export interface StageTransitionRow {
   description: string;
 }
 
+export interface CommunityModelConfig {
+  id: string;
+  community_id: string;
+  llm_base_url: string | null;
+  llm_api_key: string | null; // 密文（AES-256-GCM），绝不明文下发
+  llm_model: string | null;
+  embedding_base_url: string | null;
+  embedding_api_key: string | null; // 密文
+  embedding_model: string | null;
+  updated_at: string;
+  created_at: string;
+}
+
 export const TEMPLATE_TYPES = [
   // 第十阶段：真实高频场景
   "resource_allocation",

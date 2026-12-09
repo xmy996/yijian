@@ -73,7 +73,7 @@ export async function GET(request: Request) {
   let retrieval: "keyword" | "mixed" = "keyword";
 
   if (pattern && rows.length < 5) {
-    const embedding = await embedQuery(query);
+    const embedding = await embedQuery(query, communityId);
     if (embedding) {
       const { data: vectorData, error: vectorError } = await admin.rpc("match_kb_entries", {
         query_embedding: `[${embedding.join(",")}]`,

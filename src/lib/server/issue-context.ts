@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { IssueStage } from "@/lib/stage-machine";
 import type { UserRole } from "@/lib/types/db";
+import { resolveCommunityForIssue } from "@/lib/server/community-store";
 
 export interface IssueContext {
   userId: string;
@@ -10,6 +11,8 @@ export interface IssueContext {
   isHost: boolean;
   role: UserRole;
   displayName: string;
+  /** 议题归属社区（BYOK 路由用）：显式议题归属优先，回落当前用户社区 */
+  communityId: string;
 }
 
 /** 服务端统一入口：鉴权 + 议题 + 成员/主持人身份 */
@@ -33,6 +36,8 @@ export async function loadIssueContext(issueId: string): Promise<IssueContext | 
   ]);
   if (!issue) return null;
 
+  const communityId = await resolveCommunityForIssue(admin, issueId, user.id);
+
   return {
     userId: user.id,
     issue: issue as IssueContext["issue"],
@@ -40,5 +45,6 @@ export async function loadIssueContext(issueId: string): Promise<IssueContext | 
     isHost: issue.created_by === user.id,
     role: (profile?.role as UserRole) ?? "resident",
     displayName: profile?.display_name ?? "居民",
+    communityId,
   };
 }

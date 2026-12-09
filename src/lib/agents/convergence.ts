@@ -204,11 +204,14 @@ const STRESS_SYSTEM = `你是“议见”平台的立场压力测试助手。
  * 结合用户议见分身偏好生成针对性追问。AI 不可用或输出不合规时回退到规则版 buildStressTest，
  * 并标注 fallback_reason，绝不伪造“AI 已生成”。
  */
-export async function buildStressTestWithLLm(input: {
-  card: ConvergenceCardInput;
-  signals: ConvergenceSignal[];
-  profile: StressProfileInput;
-}): Promise<StressLlmResult> {
+export async function buildStressTestWithLLm(
+  input: {
+    card: ConvergenceCardInput;
+    signals: ConvergenceSignal[];
+    profile: StressProfileInput;
+  },
+  communityId?: string
+): Promise<StressLlmResult> {
   const fallback = buildStressTest({ card: input.card, signals: input.signals });
 
   const result = await chatJsonDetailed(
@@ -226,7 +229,9 @@ export async function buildStressTestWithLLm(input: {
         concern_domains: input.profile.concern_domains,
         expression_style: input.profile.expression_style,
       },
-    })
+    }),
+    undefined,
+    communityId
   );
 
   if (!result.data) {

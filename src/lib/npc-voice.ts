@@ -39,16 +39,21 @@ export function fallbackNpcVoice(templateType: string | null, title: string): Np
 }
 
 /** 调模型生成更贴合议题的第三方意见；失败时回落到模板，保证方案生成永远有这一刀。 */
-export async function generateNpcVoice(input: {
-  templateType: string | null;
-  title: string;
-  bundleLabels: string[];
-  positions: string[];
-}): Promise<{ voice: NpcVoice; source: "llm" | "rule_fallback"; reason: string | null }> {
+export async function generateNpcVoice(
+  input: {
+    templateType: string | null;
+    title: string;
+    bundleLabels: string[];
+    positions: string[];
+  },
+  communityId?: string
+): Promise<{ voice: NpcVoice; source: "llm" | "rule_fallback"; reason: string | null }> {
   const fallback = fallbackNpcVoice(input.templateType, input.title);
   const result = await chatJsonDetailed(
     "你是社区议事中的缺席利益相关方模拟器。只代表没有到场、但会被方案影响的一方提出尖锐而具体的风险问题，不替任何人投票，不宣布谁对谁错。输出 JSON：{\"role\":\"角色\",\"stance\":\"一句话立场\",\"concern\":\"具体担忧\",\"question\":\"追问一句\",\"risks\":[\"风险1\",\"风险2\"]}。",
-    `议题：${input.title}\n类型：${input.templateType ?? "通用"}\n已生成方案：${input.bundleLabels.join("、") || "暂无"}\n在场立场：${input.positions.slice(0, 6).join("；") || "暂无"}\n请选择一个最容易被忽略的第三方角色（如物业、隔壁楼住户、未来买家、租户），指出方案可能转嫁给他们的成本。`
+    `议题：${input.title}\n类型：${input.templateType ?? "通用"}\n已生成方案：${input.bundleLabels.join("、") || "暂无"}\n在场立场：${input.positions.slice(0, 6).join("；") || "暂无"}\n请选择一个最容易被忽略的第三方角色（如物业、隔壁楼住户、未来买家、租户），指出方案可能转嫁给他们的成本。`,
+    undefined,
+    communityId
   );
   if (!result.data) {
     return { voice: fallback, source: "rule_fallback", reason: result.error };

@@ -141,7 +141,7 @@ export async function syncExperienceCard(
       poll: pollInput,
     });
 
-    const embedding = await embedQuery(`${draft.title} ${draft.content}`.slice(0, 2000));
+    const embedding = await embedQuery(`${draft.title} ${draft.content}`.slice(0, 2000), communityId);
 
     const { data: entry, error } = await admin
       .from("kb_entries")

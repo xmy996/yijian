@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
-import { chatJsonDetailed } from "@/lib/llm";
+import { chatJsonDetailed, isAiUnavailable, AI_UNAVAILABLE_MESSAGE } from "@/lib/llm";
 import { heatFromBodies, HEAT_META } from "@/lib/sentiment";
 
 /** 划重点：只看最近这么多条，避免 prompt 过长，也贴合“刚发生了什么” */
@@ -71,7 +71,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const title = (issueRow?.title as string | undefined) ?? "本议题";
   const user = `议题：${title}\n火药味：${HEAT_META[heat.heat].label}（健康度 ${heat.score}）\n最近讨论：\n${lines.join("\n")}`;
 
-  const result = await chatJsonDetailed(SUMMARY_SYSTEM, user);
+  const result = await chatJsonDetailed(SUMMARY_SYSTEM, user, undefined, context.communityId);
   if (result.configured && result.data) {
     const summary = typeof result.data.summary === "string" ? result.data.summary.trim() : "";
     if (summary) {
@@ -81,10 +81,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   // 兜底：LLM 未配置或失败时，只用真实统计生成一段不越界的提示，绝不编造细节
   const fallback = buildFallback(title, recent.length, heat.heat, heat.score, recent);
+  const unavailable = isAiUnavailable(result);
   return NextResponse.json({
     summary: fallback,
     source: "fallback" as const,
     error: result.error ?? null,
+    ai_unavailable: unavailable,
+    ai_message: unavailable ? AI_UNAVAILABLE_MESSAGE : null,
   });
 }
 
