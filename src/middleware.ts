@@ -1,0 +1,58 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { createServerClient } from "@supabase/ssr";
+import { isProtectedPath, loginUrlFor } from "@/lib/auth-routes";
+
+/**
+ * 路由守卫：
+ * - /me、/console 未登录 → /login?redirectTo=<原路径>
+ * - 已登录访问 /login → 首页
+ * - 只匹配这三类路径，避免拖慢公开页面的首屏。
+ */
+export async function middleware(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
+  const isLogin = pathname === "/login";
+  if (!isLogin && !isProtectedPath(pathname)) return NextResponse.next();
+
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-") && cookie.name.includes("auth-token"));
+
+  if (!hasAuthCookie) {
+    if (isLogin) return NextResponse.next();
+    return NextResponse.redirect(new URL(loginUrlFor(pathname, search), request.url));
+  }
+
+  let response = NextResponse.next({ request });
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anon) return response;
+
+  const supabase = createServerClient(url, anon, {
+    cookies: {
+      getAll: () => request.cookies.getAll(),
+      setAll: (items: Array<{ name: string; value: string; options?: Record<string, unknown> }>) => {
+        items.forEach(({ name, value }) => request.cookies.set(name, value));
+        response = NextResponse.next({ request });
+        items.forEach(({ name, value, options }) =>
+          response.cookies.set(name, value, options as Parameters<typeof response.cookies.set>[2])
+        );
+      },
+    },
+  });
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    if (isLogin) return response;
+    return NextResponse.redirect(new URL(loginUrlFor(pathname, search), request.url));
+  }
+
+  if (isLogin) return NextResponse.redirect(new URL("/", request.url));
+  return response;
+}
+
+export const config = {
+  matcher: ["/login", "/me/:path*", "/console/:path*"],
+};

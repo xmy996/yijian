@@ -1,0 +1,35 @@
+{
+  "viewport": {
+    "innerWidth": 375,
+    "innerHeight": 812,
+    "screenWidth": 375,
+    "screenHeight": 812
+  },
+  "checks": [
+    "独立 Edge 真实视口为 375×812，非桌面尺寸推断",
+    "利益滑块触摸拖动从 50000 改为 28800，触摸热区 44px",
+    "375px 议见厅无页面级横向溢出；NPC 为文档流 static，输入区为 sticky，不互相遮挡",
+    "375px「我的」页面通过真实文件输入与按钮上传第二张凭证，成功提示与留痕计数均更新",
+    "谈拢卡在375px展示两组执行照片与进度说明，签名图片实际解码为900×600，页面无横向溢出",
+    "375px 社区长图同时显示同一闭环议题、66,650元共识与执行任务，无横向溢出",
+    "打印媒体实测隐藏导航、统计、达人与大事记，只保留看板且去除页面内边距"
+  ],
+  "screenshots": {
+    "room": "F:\\Desktop\\ai test\\议见\\.screenshots\\p27\\mobile-room.png",
+    "upload": "F:\\Desktop\\ai test\\议见\\.screenshots\\p27\\mobile-task-upload.png",
+    "minutes": "F:\\Desktop\\ai test\\议见\\.screenshots\\p27\\mobile-consensus-evidence.png",
+    "board": "F:\\Desktop\\ai test\\议见\\.screenshots\\p27\\community-weekly-board.png"
+  },
+  "slider": {
+    "before": "50000",
+    "after": "28800",
+    "touchHeight": 44
+  },
+  "print": {
+    "boardDisplay": "block",
+    "navDisplay": "none",
+    "heroesDisplay": "none",
+    "mainPadding": "0px",
+    "boardRadius": "0px"
+  }
+}

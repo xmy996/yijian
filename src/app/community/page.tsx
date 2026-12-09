@@ -1,0 +1,489 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { AppNav } from "@/components/app-nav";
+import { AvatarFigure } from "@/components/avatar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { avatarFromSeed } from "@/lib/avatar";
+
+interface CommunityHero {
+  id: string;
+  display_name: string;
+  score: number;
+  messages: number;
+  proposals: number;
+  tags: string[];
+  highlights: Array<{
+    text: string;
+    issue_id: string;
+    issue_title: string;
+    source_id: string;
+    source_type: "message" | "position_card";
+    created_at: string;
+  }>;
+  adopted_contributions: Array<{
+    issue_id: string;
+    issue_title: string;
+    bundle_id: string;
+    bundle_label: string;
+    condition: string;
+    position_card_id: string;
+  }>;
+}
+
+interface StoryPayload {
+  community: { id: string; name: string };
+  board: {
+    week_start: string;
+    week_end: string;
+    generated_at: string;
+    active_issues: Array<{
+      id: string;
+      title: string;
+      stage: string;
+      updated_at: string;
+      latest_progress: string;
+    }>;
+    agreements: Array<{
+      issue_id: string;
+      issue_title: string;
+      confirmed_at: string;
+      items: string[];
+    }>;
+    tasks: Array<{
+      id: string;
+      issue_id: string;
+      issue_title: string;
+      description: string;
+      assignee_type: string | null;
+      due_date: string | null;
+      status: string;
+    }>;
+  };
+  stats: {
+    total: number;
+    resolved: number;
+    active: number;
+    participants: number;
+    consensus_rate: number | null;
+  };
+  heroes: CommunityHero[];
+  memories: Array<{ issue_id: string; issue_title: string; title: string; poem: string; closing: string }>;
+}
+
+const STAGE_LABEL: Record<string, string> = {
+  DRAFT: "待发起",
+  FRAMING: "梳理分歧",
+  POSITIONING: "表达立场",
+  HYBRIDIZING: "讨论方案",
+  CONSOLIDATING: "确认共识",
+  PAUSED: "暂时休会",
+  PAUSED_REPORT: "阶段报告",
+  CLOSED: "已结案",
+};
+
+const TASK_STATUS_LABEL: Record<string, string> = {
+  pending: "待办理",
+  in_progress: "办理中",
+  done: "已办成",
+  cancelled: "已取消",
+};
+
+function shortDate(value: string) {
+  const date = value.slice(0, 10);
+  const [, month, day] = date.split("-");
+  return month && day ? `${Number(month)}月${Number(day)}日` : value;
+}
+
+export default function CommunityPage() {
+  const [story, setStory] = useState<StoryPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedHeroId, setSelectedHeroId] = useState<string | null>(null);
+  const selectedHero = story?.heroes.find((hero) => hero.id === selectedHeroId) ?? null;
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/community/story")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("社区故事加载失败");
+        return (await response.json()) as StoryPayload;
+      })
+      .then((payload) => {
+        if (active) setStory(payload);
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof Error ? reason.message : "加载失败");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <div className="community-page min-h-screen bg-[#fdf6ee] text-stone-900">
+      <div className="no-print"><AppNav /></div>
+      <main className="community-main mx-auto max-w-4xl px-4 pb-16 pt-6">
+        <section className="no-print rounded-3xl border border-orange-100 bg-gradient-to-br from-orange-50 via-white to-teal-50 p-6 shadow-sm">
+          <p className="text-xs tracking-wide text-orange-700">我们的社区</p>
+          <h1 className="mt-2 text-2xl font-semibold">{story?.community.name ?? "议见社区"}</h1>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-stone-600">
+            这里记着我们一起解决过的事，也记着那些愿意多说一句、多让一步的邻居。
+          </p>
+        </section>
+
+        {loading && (
+          <div aria-busy="true" aria-label="正在整理社区记忆" className="mt-6 space-y-3">
+            <div className="rounded-3xl bg-white/70 p-6 shadow-sm">
+              <div className="flex items-center gap-4">
+                <Skeleton className="h-16 w-16 rounded-2xl" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-64" />
+                </div>
+              </div>
+              <Skeleton className="mt-4 h-3 w-full" />
+              <Skeleton className="mt-2 h-3 w-5/6" />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Skeleton className="h-28 w-full rounded-2xl" />
+              <Skeleton className="h-28 w-full rounded-2xl" />
+            </div>
+          </div>
+        )}
+        {error && <p className="no-print mt-6 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{error}</p>}
+
+        {story && (
+          <>
+            <dl className="no-print mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-2xl border border-orange-100 bg-white/95 p-4">
+                <dt className="text-xs text-stone-500">解决过的大事</dt>
+                <dd className="mt-1 text-2xl font-semibold text-orange-700">{story.stats.resolved}</dd>
+              </div>
+              <div className="rounded-2xl border border-orange-100 bg-white/95 p-4">
+                <dt className="text-xs text-stone-500">正在讨论</dt>
+                <dd className="mt-1 text-2xl font-semibold text-teal-700">{story.stats.active}</dd>
+              </div>
+              <div className="rounded-2xl border border-orange-100 bg-white/95 p-4">
+                <dt className="text-xs text-stone-500">参与过的邻居</dt>
+                <dd className="mt-1 text-2xl font-semibold text-stone-800">{story.stats.participants}</dd>
+              </div>
+              <div className="rounded-2xl border border-orange-100 bg-white/95 p-4">
+                <dt className="text-xs text-stone-500">结案共识率</dt>
+                <dd className="mt-1 text-2xl font-semibold text-emerald-700">
+                  {story.stats.consensus_rate === null ? "—" : `${story.stats.consensus_rate}%`}
+                </dd>
+              </div>
+            </dl>
+
+            <section className="weekly-board-section mt-8 scroll-mt-24" aria-labelledby="weekly-board-heading">
+              <div className="no-print mb-3 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 id="weekly-board-heading" className="text-lg font-semibold">本周社区进度</h2>
+                  <p className="mt-1 text-xs leading-5 text-stone-500">
+                    一张给所有邻居看的公开看板。可打印贴到公告栏，也可截图成长图发到微信群。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="print-weekly-board"
+                  onClick={() => window.print()}
+                  className="min-h-11 rounded-full bg-orange-600 px-5 py-2 text-sm font-medium text-white shadow-sm hover:bg-orange-700"
+                >
+                  打印本周看板
+                </button>
+              </div>
+
+              <article
+                data-testid="weekly-board"
+                className="weekly-board overflow-hidden rounded-[1.75rem] border border-teal-900/10 bg-[#fffdf8] shadow-xl shadow-teal-950/10"
+              >
+                <header className="relative overflow-hidden bg-[#123f3b] px-5 py-7 text-white sm:px-8 sm:py-9">
+                  <div className="absolute -right-10 -top-16 h-44 w-44 rounded-full border-[28px] border-orange-400/20" />
+                  <div className="absolute bottom-0 right-16 h-16 w-16 rotate-12 bg-teal-300/10" />
+                  <p className="relative text-[11px] font-semibold tracking-[0.28em] text-orange-200">YIJIAN · WEEKLY</p>
+                  <h3 className="relative mt-3 text-3xl font-bold leading-tight tracking-tight sm:text-4xl">
+                    咱们小区，<br />这周办到哪了？
+                  </h3>
+                  <p className="relative mt-4 text-sm text-teal-50/85">
+                    {story.community.name} · {shortDate(story.board.week_start)}—{shortDate(story.board.week_end)}
+                  </p>
+                  <dl className="relative mt-6 grid grid-cols-3 divide-x divide-white/20 border-t border-white/20 pt-4 text-center">
+                    <div className="px-1">
+                      <dd className="text-2xl font-bold text-orange-200">{story.board.active_issues.length}</dd>
+                      <dt className="mt-0.5 text-[11px] text-teal-50/75">正在商量</dt>
+                    </div>
+                    <div className="px-1">
+                      <dd className="text-2xl font-bold text-orange-200">{story.board.agreements.length}</dd>
+                      <dt className="mt-0.5 text-[11px] text-teal-50/75">本周谈拢</dt>
+                    </div>
+                    <div className="px-1">
+                      <dd className="text-2xl font-bold text-orange-200">
+                        {story.board.tasks.filter((task) => task.status !== "done" && task.status !== "cancelled").length}
+                      </dd>
+                      <dt className="mt-0.5 text-[11px] text-teal-50/75">正在办理</dt>
+                    </div>
+                  </dl>
+                </header>
+
+                <section className="border-b border-dashed border-stone-300 px-5 py-6 sm:px-8">
+                  <div className="flex items-baseline gap-3">
+                    <span className="font-mono text-sm font-bold text-orange-600">01</span>
+                    <div>
+                      <h4 className="text-lg font-bold">大家正在商量</h4>
+                      <p className="text-xs text-stone-500">不看谁声音大，只看事情有了什么新进展。</p>
+                    </div>
+                  </div>
+                  {story.board.active_issues.length === 0 ? (
+                    <p className="mt-4 rounded-2xl bg-stone-100 p-4 text-sm text-stone-500">本周没有进行中的议题，有事可以随时发起。</p>
+                  ) : (
+                    <ol className="mt-4 space-y-3">
+                      {story.board.active_issues.map((issue) => (
+                        <li key={issue.id} className="min-w-0 rounded-2xl border border-orange-100 bg-white p-4 shadow-sm">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <h5 className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-6">{issue.title}</h5>
+                            <span className="shrink-0 rounded-full bg-orange-50 px-2.5 py-1 text-[11px] font-medium text-orange-800">
+                              {STAGE_LABEL[issue.stage] ?? issue.stage}
+                            </span>
+                          </div>
+                          <p className="mt-2 break-words text-sm leading-6 text-stone-600">{issue.latest_progress}</p>
+                          <p className="mt-2 text-[11px] text-stone-400">最近更新：{shortDate(issue.updated_at)}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+
+                <section className="border-b border-dashed border-stone-300 bg-[#f1f8f3] px-5 py-6 sm:px-8">
+                  <div className="flex items-baseline gap-3">
+                    <span className="font-mono text-sm font-bold text-teal-700">02</span>
+                    <div>
+                      <h4 className="text-lg font-bold">这周谈拢了</h4>
+                      <p className="text-xs text-stone-500">共识由相关居民逐项确认，少数意见仍完整保留。</p>
+                    </div>
+                  </div>
+                  {story.board.agreements.length === 0 ? (
+                    <p className="mt-4 rounded-2xl border border-dashed border-teal-200 p-4 text-sm text-stone-500">
+                      本周暂无新确认的共识。没谈拢不等于没进展，分歧和条件都已留档。
+                    </p>
+                  ) : (
+                    <ul className="mt-4 space-y-3">
+                      {story.board.agreements.map((agreement) => (
+                        <li key={agreement.issue_id} className="rounded-2xl border-l-4 border-teal-600 bg-white p-4 shadow-sm">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h5 className="break-words text-[15px] font-semibold">{agreement.issue_title}</h5>
+                            <span className="text-[11px] text-teal-700">{shortDate(agreement.confirmed_at)} 确认</span>
+                          </div>
+                          <p className="mt-2 break-words text-sm leading-6 text-stone-700">
+                            {agreement.items.length > 0 ? agreement.items.join("；") : "共识事项已记入谈拢卡，可扫描平台查看完整纪要。"}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section className="px-5 py-6 sm:px-8">
+                  <div className="flex items-baseline gap-3">
+                    <span className="font-mono text-sm font-bold text-orange-600">03</span>
+                    <div>
+                      <h4 className="text-lg font-bold">居委会正在办</h4>
+                      <p className="text-xs text-stone-500">谈拢不是终点，接下来的每一步都公开留痕。</p>
+                    </div>
+                  </div>
+                  {story.board.tasks.length === 0 ? (
+                    <p className="mt-4 rounded-2xl bg-stone-100 p-4 text-sm text-stone-500">当前没有待执行任务。</p>
+                  ) : (
+                    <ul className="mt-4 space-y-3">
+                      {story.board.tasks.map((task) => (
+                        <li key={task.id} className="min-w-0 border-b border-stone-200 pb-3 last:border-0 last:pb-0">
+                          <div className="flex flex-wrap items-start gap-2">
+                            <span
+                              className={`mt-0.5 shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                                task.status === "done"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : task.status === "in_progress"
+                                    ? "bg-orange-100 text-orange-800"
+                                    : "bg-stone-100 text-stone-600"
+                              }`}
+                            >
+                              {TASK_STATUS_LABEL[task.status] ?? task.status}
+                            </span>
+                            <p className="min-w-0 flex-1 break-words text-sm font-medium leading-6">{task.description}</p>
+                          </div>
+                          <p className="mt-1 break-words pl-0 text-[11px] leading-5 text-stone-500 sm:pl-16">
+                            {task.issue_title}
+                            {task.assignee_type ? ` · 负责人 ${task.assignee_type}` : ""}
+                            {task.due_date ? ` · 计划 ${shortDate(task.due_date)}前` : ""}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <footer className="bg-orange-50 px-5 py-5 text-center sm:px-8">
+                  <p className="text-sm font-semibold text-orange-900">不记谁输谁赢，只记事情办到哪一步。</p>
+                  <p className="mt-1 text-[11px] tracking-wide text-orange-800/70">议见，直到谈拢。 · 小议依据公开进度整理</p>
+                </footer>
+              </article>
+            </section>
+
+            <section className="no-print mt-6" data-testid="community-heroes">
+              <h2 className="text-sm font-medium">社区达人</h2>
+              <p className="mt-1 text-xs text-stone-500">参与度高、愿意提出具体方案的邻居。</p>
+              {story.heroes.length === 0 ? (
+                <p className="mt-3 rounded-2xl border border-dashed border-orange-200 bg-white/70 p-4 text-sm text-stone-500">
+                  还没有社区达人。第一场议事结束后，这里会记住第一个愿意多说一句的人。
+                </p>
+              ) : (
+                <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+                  {story.heroes.map((hero, index) => (
+                    <li key={hero.id}>
+                      <button
+                        type="button"
+                        data-testid={`community-hero-${hero.id}`}
+                        onClick={() => setSelectedHeroId(hero.id)}
+                        className="flex min-h-28 w-full items-center gap-3 rounded-2xl border border-orange-100 bg-white/95 p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-300 hover:shadow-md"
+                      >
+                        <div className="shrink-0">
+                          <AvatarFigure avatar={avatarFromSeed(hero.id)} size={48} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">
+                            {hero.display_name}
+                            {index === 0 && (
+                              <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] text-amber-800">
+                                最活跃
+                              </span>
+                            )}
+                          </p>
+                          <p className="mt-0.5 text-xs text-stone-500">
+                            发言 {hero.messages} 条 · 立场卡 {hero.proposals} 份
+                          </p>
+                          <span className="mt-2 flex flex-wrap gap-1">
+                            {hero.tags.slice(0, 2).map((tag) => (
+                              <span key={tag} className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] text-teal-800">【{tag}】</span>
+                            ))}
+                          </span>
+                        </div>
+                        <span className="shrink-0 text-xs text-orange-700">高光时刻 →</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="no-print mt-6" data-testid="community-memories">
+              <h2 className="text-sm font-medium">社区大事记</h2>
+              <p className="mt-1 text-xs text-stone-500">每次结案后，小议会留下一段话，不评功过，只记住我们一起走过。</p>
+              {story.memories.length === 0 ? (
+                <div className="mt-3 rounded-2xl border border-dashed border-orange-200 bg-white/70 p-5 text-sm leading-6 text-stone-500">
+                  这里还很安静。等第一件大事谈拢，社区大事记就会写下第一行。
+                  <Link href="/" className="ml-1 font-medium text-orange-700 underline underline-offset-2">
+                    去发起第一次议事 →
+                  </Link>
+                </div>
+              ) : (
+                <ul className="mt-3 space-y-3">
+                  {story.memories.map((memory) => (
+                    <li key={memory.issue_id} className="rounded-2xl border border-rose-100 bg-white/95 p-5 shadow-sm">
+                      <p className="text-xs text-rose-700">{memory.title}</p>
+                      <p className="mt-2 text-sm leading-7 text-stone-800">{memory.poem}</p>
+                      {memory.closing && <p className="mt-2 text-xs text-stone-500">{memory.closing}</p>}
+                      <Link
+                        href={`/issue/${memory.issue_id}/minutes`}
+                        className="mt-2 inline-block text-xs text-orange-700 underline underline-offset-2"
+                      >
+                        读纪要与《社区调停手记》 →
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
+      </main>
+
+      {selectedHero && (
+        <div className="no-print fixed inset-0 z-[70] flex items-end justify-center bg-stone-950/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={() => setSelectedHeroId(null)}>
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="hero-moments-title"
+            data-testid="hero-moments"
+            className="max-h-[88dvh] w-full max-w-2xl overflow-y-auto rounded-t-[1.75rem] border border-orange-200 bg-[#fffaf2] p-5 shadow-2xl sm:rounded-[1.75rem] sm:p-7"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <AvatarFigure avatar={avatarFromSeed(selectedHero.id)} size={56} />
+                <div>
+                  <p className="text-[10px] font-semibold tracking-[0.2em] text-orange-700">社区达人 · 高光时刻</p>
+                  <h2 id="hero-moments-title" className="mt-1 text-xl font-semibold">{selectedHero.display_name}</h2>
+                  <p className="mt-0.5 text-xs text-stone-500">公开发言 {selectedHero.messages} 条 · 立场卡 {selectedHero.proposals} 份</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setSelectedHeroId(null)} className="min-h-11 min-w-11 rounded-full border border-stone-200 bg-white text-sm text-stone-500" aria-label="关闭达人详情">×</button>
+            </div>
+
+            <div className="mt-5 flex flex-wrap gap-2">
+              {selectedHero.tags.map((tag) => (
+                <span key={tag} className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-medium text-teal-800">【{tag}】</span>
+              ))}
+            </div>
+
+            <section className="mt-6">
+              <h3 className="font-serif text-lg font-semibold text-stone-900">高光语录</h3>
+              <p className="mt-1 text-xs text-stone-500">从本人真实公开发言与已发布立场卡中选出，可回到原议题核对。</p>
+              {selectedHero.highlights.length === 0 ? (
+                <p className="mt-3 rounded-xl border border-dashed border-orange-200 p-4 text-sm text-stone-500">还没有足够具体的公开语录。</p>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  {selectedHero.highlights.map((quote) => (
+                    <blockquote key={`${quote.source_type}-${quote.source_id}`} className="rounded-2xl border border-orange-100 bg-white p-4 shadow-sm">
+                      <p className="font-serif text-[15px] leading-7 text-stone-800">“{quote.text}”</p>
+                      <footer className="mt-2 text-xs text-stone-500">
+                        {quote.source_type === "position_card" ? "已发布立场卡" : "议见厅公开发言"} · {quote.issue_title}
+                        <Link href={`/issue/${quote.issue_id}/room`} className="ml-2 text-orange-700 underline underline-offset-2">回到原记录</Link>
+                      </footer>
+                    </blockquote>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="mt-6">
+              <h3 className="font-serif text-lg font-semibold text-stone-900">被采纳的妥协方案</h3>
+              <p className="mt-1 text-xs text-stone-500">只展示阈值审计确认实际应用、且能追溯到本人立场卡条件的方案。</p>
+              {selectedHero.adopted_contributions.length === 0 ? (
+                <p className="mt-3 rounded-xl border border-dashed border-teal-200 bg-teal-50/40 p-4 text-sm leading-6 text-stone-500">
+                  暂无“实际采用”的方案记录。提出过方案不等于被采纳，这里不替居民记一份没有发生的功劳。
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {selectedHero.adopted_contributions.map((item) => (
+                    <li key={`${item.bundle_id}-${item.position_card_id}-${item.condition}`} className="rounded-xl border border-teal-200 bg-teal-50/60 p-4">
+                      <p className="text-xs font-medium text-teal-800">{item.bundle_label} · {item.issue_title}</p>
+                      <p className="mt-1 text-sm leading-6 text-stone-800">{item.condition}</p>
+                      <Link href={`/issue/${item.issue_id}/minutes`} className="mt-2 inline-block text-xs text-teal-800 underline underline-offset-2">查看结案纪要</Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            <p className="mt-6 border-t border-orange-100 pt-4 text-[10px] leading-5 text-stone-400">
+              标签由公开行为自动整理：首位表达、数据依据、公开让步和实际采用。它们不代表居民排名，也不用于评价谁的观点更正确。
+            </p>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}

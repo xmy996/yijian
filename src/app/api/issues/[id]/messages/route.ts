@@ -1,0 +1,127 @@
+import { NextResponse } from "next/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { loadIssueContext } from "@/lib/server/issue-context";
+import { checkMessagePolicy } from "@/lib/message-policy";
+import { maybeInterveneOnTension } from "@/lib/server/host-messages";
+import { isUserMuted } from "@/lib/server/moderation-store";
+
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const context = await loadIssueContext(id);
+  if (!context) {
+    return NextResponse.json({ error: "UNAUTHORIZED_OR_NOT_FOUND", message: "请先登录，且议题需存在" }, { status: 401 });
+  }
+  const canRead =
+    context.isMember ||
+    context.isHost ||
+    ["facilitator", "admin"].includes(context.role) ||
+    context.role === "observer";
+  if (!canRead) {
+    return NextResponse.json({ error: "FORBIDDEN", message: "加入议题后才能查看历史消息" }, { status: 403 });
+  }
+
+  const url = new URL(request.url);
+  const before = url.searchParams.get("before");
+  const requested = Number(url.searchParams.get("limit") ?? 50);
+  const limit = Number.isFinite(requested) ? Math.min(100, Math.max(1, Math.floor(requested))) : 50;
+
+  const admin = createAdminClient();
+  let query = admin
+    .from("room_messages")
+    .select("*")
+    .eq("issue_id", id)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (before && !Number.isNaN(Date.parse(before))) {
+    query = query.lt("created_at", before);
+  }
+  const { data, error } = await query;
+  if (error) {
+    return NextResponse.json({ error: "MESSAGE_LOAD_FAILED", message: error.message }, { status: 500 });
+  }
+  const rows = (data ?? []).slice().reverse();
+  return NextResponse.json({ messages: rows, has_more: (data ?? []).length === limit });
+}
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const context = await loadIssueContext(id);
+  if (!context) {
+    return NextResponse.json({ error: "UNAUTHORIZED_OR_NOT_FOUND", message: "请先登录，且议题需存在" }, { status: 401 });
+  }
+
+  let body: { message_type?: unknown; body?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "INVALID_JSON" }, { status: 400 });
+  }
+
+  const messageType = typeof body.message_type === "string" ? body.message_type : "text";
+  const text = typeof body.body === "string" ? body.body.trim() : "";
+
+  const policy = checkMessagePolicy({
+    messageType,
+    stage: context.issue.current_stage,
+    isMember: context.isMember,
+    isHost: context.isHost,
+    role: context.role,
+  });
+  if (!policy.ok) {
+    return NextResponse.json({ error: policy.code, message: policy.message }, { status: policy.status });
+  }
+
+  if (messageType !== "system" && !text) {
+    return NextResponse.json({ error: "EMPTY_MESSAGE", message: "消息内容不能为空" }, { status: 400 });
+  }
+
+  const admin = createAdminClient();
+  if (messageType !== "system" && (await isUserMuted(admin, id, context.userId))) {
+    return NextResponse.json(
+      { error: "MUTED", message: "你已被主持人设为只读，暂时不能发言；如有疑问请联系主持人解除。" },
+      { status: 403 }
+    );
+  }
+  const { data: message, error } = await admin
+    .from("room_messages")
+    .insert({
+      issue_id: id,
+      sender_id: context.userId,
+      message_type: messageType,
+      body: messageType === "system" ? text : text,
+      payload: {},
+    })
+    .select()
+    .single();
+
+  if (error) {
+    // 数据库冻结触发器兜底
+    const frozen = error.message.includes("ISSUE_FROZEN_READ_ONLY");
+    return NextResponse.json(
+      {
+        error: frozen ? "ISSUE_FROZEN" : "MESSAGE_INSERT_FAILED",
+        message: frozen ? "议题已冻结，当前只能发送系统消息" : error.message,
+      },
+      { status: frozen ? 409 : 400 }
+    );
+  }
+
+  if (messageType === "system") {
+    await admin.from("audit_logs").insert({
+      actor_id: context.userId,
+      action: "system_message_sent",
+      target_type: "issue",
+      target_id: id,
+      metadata: { message_id: message.id },
+    });
+  }
+
+  // 小议主动劝架：检测到过激或连续对呛时，以系统消息插入提醒（带节流）
+  const hostMessage = await maybeInterveneOnTension(
+    admin,
+    id,
+    (context.issue.created_by as string | null) ?? null
+  );
+
+  return NextResponse.json({ message, host_message: hostMessage }, { status: 201 });
+}

@@ -1,0 +1,11 @@
+{
+  "name": "议见",
+  "short_name": "议见",
+  "description": "全龄社区博弈与共识协作平台：议见，直到谈拢。",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f5f0",
+  "theme_color": "#1f2933",
+  "lang": "zh-CN",
+  "icons": []
+}

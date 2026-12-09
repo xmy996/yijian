@@ -1,0 +1,541 @@
+@import "tailwindcss";
+
+:root {
+  --yijian-ink: #1f2937;
+  --yijian-paper: #fffbf5;
+  --yijian-primary: #ea580c;
+  --yijian-primary-soft: #fff1e6;
+  --yijian-secondary: #0f766e;
+  --yijian-line: #f4e7da;
+  /* 移动端底部 Tab 栏高度（不含安全区），供内容区留白与输入框避让共用 */
+  --yj-tabbar-h: 60px;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* 微信 / 手机：输入框聚焦时留出底部工具栏与键盘空间，避免被遮住 */
+input,
+textarea,
+select {
+  scroll-margin-bottom: 9rem;
+}
+
+@media (max-width: 640px) {
+  .room-composer {
+    scroll-margin-bottom: 1rem;
+  }
+}
+
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  background:
+    radial-gradient(1200px 600px at 10% -10%, #fff1e6 0%, transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, #e7f3ef 0%, transparent 50%),
+    var(--yijian-paper);
+  color: var(--yijian-ink);
+  line-height: 1.6;
+}
+
+::selection {
+  background: #fed7aa;
+  color: #7c2d12;
+}
+
+button {
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+button:active {
+  transform: scale(0.95);
+}
+
+button:disabled:active {
+  transform: none;
+}
+
+/* Link 样式的按钮也给出同样的按压反馈 */
+.yj-press {
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.yj-press:active {
+  transform: scale(0.95);
+}
+
+input,
+textarea,
+select {
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--yijian-primary);
+  box-shadow:
+    0 0 0 3px rgba(234, 88, 12, 0.14),
+    0 0 12px rgba(234, 88, 12, 0.12);
+}
+
+/* 统一的柔和卡片：替代生硬边框 */
+.yj-card {
+  border: 1px solid var(--yijian-line);
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 1px 2px rgba(120, 80, 40, 0.06),
+    0 10px 30px -24px rgba(120, 80, 40, 0.4);
+}
+
+/* ---------- 长者模式：全局 1.5 倍字号与更高对比度 ---------- */
+html.senior-mode {
+  font-size: 24px;
+}
+
+html.senior-mode body {
+  line-height: 1.8;
+  letter-spacing: 0.01em;
+}
+
+html.senior-mode button {
+  min-height: 2.9rem;
+  padding-left: 1.1rem;
+  padding-right: 1.1rem;
+}
+
+html.senior-mode [class*="text-black/"] {
+  color: #111827 !important;
+}
+
+html.senior-mode [class*="text-[11px]"] {
+  font-size: 0.78rem;
+}
+
+html.senior-mode [class*="text-[10px]"] {
+  font-size: 0.72rem;
+}
+
+html.senior-mode .senior-hide {
+  display: none;
+}
+
+/* 移动端安全区 */
+.safe-bottom {
+  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+}
+
+/* ---------- 第三十二阶段：移动端底部 Tab 栏 ---------- */
+/* 手机端为固定底部栏预留空间，避免最后一屏内容被遮住（含 iPhone 小白条安全区）。
+   仅在底部 Tab 栏实际挂载时生效：治理台 / 登录 / 海报等页面没有底部栏，不留白。 */
+@media (max-width: 767px) {
+  body.yj-has-tabbar {
+    padding-bottom: calc(var(--yj-tabbar-h) + env(safe-area-inset-bottom));
+  }
+}
+
+/* 软键盘弹起时：隐藏底部栏并收回 body 留白，让输入框拿到完整高度 */
+body.yj-keyboard-open {
+  padding-bottom: 0 !important;
+}
+
+/* 议见厅输入框吸附在底部 Tab 栏上方，避免被固定导航遮住 */
+@media (max-width: 767px) {
+  body.yj-has-tabbar .room-composer {
+    bottom: calc(var(--yj-tabbar-h) + env(safe-area-inset-bottom));
+  }
+}
+
+/* 键盘弹起时底部栏已隐藏，输入框回到视口底部（配合既有 translateY 上移） */
+body.yj-keyboard-open .room-composer {
+  bottom: 0;
+}
+
+.yj-tabbar {
+  transition:
+    transform 0.28s ease,
+    opacity 0.28s ease;
+}
+
+/* 长者模式下底部 Tab 热区放大，防误触 */
+html.senior-mode .yj-tabbar {
+  --yj-tabbar-h: 76px;
+}
+
+html.senior-mode .yj-tabbar a {
+  min-height: 64px;
+}
+
+html.senior-mode .yj-tabbar a span:last-child {
+  font-size: 0.8rem;
+}
+
+/* 微信 / iOS：长按不弹出系统菜单、不选中文字，保证“按住说话”手感 */
+.hold-to-talk {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 长者模式：所有可点击控件热区 ≥ 48px，间距拉开，防手抖误触 */
+html.senior-mode button,
+html.senior-mode a,
+html.senior-mode [role="button"] {
+  min-height: 48px;
+  min-width: 48px;
+  padding-top: 0.6rem;
+  padding-bottom: 0.6rem;
+}
+
+html.senior-mode .room-toolbar {
+  gap: 0.85rem;
+}
+
+html.senior-mode input[type="checkbox"],
+html.senior-mode input[type="radio"] {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+/* 长者模式：语音输入按钮放大，避免手抖按不住 */
+html.senior-mode .hold-to-talk {
+  width: 4.25rem;
+  height: 4.25rem;
+}
+
+html.senior-mode .hold-to-talk svg {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+/* 第十七阶段：资源池金额与超预算警告在长者模式下进一步放大 */
+html.senior-mode .resource-pool-value {
+  font-size: 1.6rem;
+  font-weight: 800;
+}
+
+html.senior-mode .budget-warning {
+  font-size: 0.95rem;
+  line-height: 1.65;
+  border-width: 3px;
+  padding: 0.6rem 0.75rem;
+}
+
+html.senior-mode .experience-card {
+  font-size: 0.95rem;
+  line-height: 1.85;
+  color: #1c1917;
+}
+
+/* 第十八阶段：公约草案与健康度在长者模式下更清晰 */
+html.senior-mode .covenant-sheet {
+  font-size: 1rem;
+  line-height: 1.9;
+}
+
+html.senior-mode .yijian-health-score {
+  font-size: 2rem;
+  font-weight: 800;
+}
+
+/* 第十九阶段：长者模式下的语音播报按钮自动放大，便于视障/高龄用户点按 */
+html.senior-mode .speak-button {
+  min-width: 2.4rem;
+  min-height: 2rem;
+  padding: 0.3rem 0.5rem;
+  font-size: 1.05rem;
+  border: 1px solid #d6d3d1;
+  background: #fff;
+}
+
+/* ---------- 第十二阶段：小议的轻量 SVG 动画 ---------- */
+@keyframes yj-mascot-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes yj-mascot-nod {
+  0%,
+  100% {
+    transform: rotate(-2.5deg) translateY(0);
+  }
+  50% {
+    transform: rotate(2.5deg) translateY(1px);
+  }
+}
+
+@keyframes yj-mascot-think {
+  0% {
+    transform: rotate(-9deg);
+  }
+  50% {
+    transform: rotate(9deg);
+  }
+  100% {
+    transform: rotate(-9deg);
+  }
+}
+
+@keyframes yj-mascot-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes yj-mascot-talk {
+  0%,
+  100% {
+    transform: scaleY(0.55);
+  }
+  50% {
+    transform: scaleY(1.15);
+  }
+}
+
+.yj-mascot-float {
+  animation: yj-mascot-float 4.2s ease-in-out infinite;
+}
+
+.yj-mascot-nod {
+  animation: yj-mascot-nod 1.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 50% 82%;
+}
+
+.yj-mascot-think {
+  animation: yj-mascot-think 1.3s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.yj-mascot-pop {
+  animation: yj-mascot-pop 0.28s ease-out;
+}
+
+.yj-mascot-talk {
+  animation: yj-mascot-talk 0.5s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes yj-drawer-up {
+  0% {
+    opacity: 0.65;
+    transform: translateY(26px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.yj-drawer-up {
+  animation: yj-drawer-up 0.24s ease-out;
+}
+
+/* 手机端：降低动画强度（减少持续浮动、拉长节奏），但保留状态图标与文字反馈 */
+.yj-mascot-lite .yj-mascot-float {
+  animation: none;
+}
+
+.yj-mascot-lite .yj-mascot-nod {
+  animation-duration: 2.4s;
+}
+
+.yj-mascot-lite .yj-mascot-think {
+  animation-duration: 2.6s;
+}
+
+.yj-mascot-lite .yj-mascot-talk {
+  animation-duration: 1.1s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yj-mascot-float,
+  .yj-mascot-nod,
+  .yj-mascot-think,
+  .yj-mascot-pop,
+  .yj-mascot-talk,
+  .yj-cursor-blink,
+  .yj-confetti-piece {
+    animation: none !important;
+  }
+}
+
+/* ---------- 第三十二阶段：小议打字机光标 + 议见厅情绪氛围 + 结案彩带 ---------- */
+@keyframes yj-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.yj-cursor-blink {
+  animation: yj-cursor-blink 1s steps(1) infinite;
+}
+
+/* 火药味偏重时：议见厅顶部与边缘极微弱泛红，传达“气氛紧张”但不打扰阅读 */
+.yj-mood-heated {
+  background-image: radial-gradient(900px 220px at 50% -10%, rgba(220, 38, 38, 0.1) 0%, transparent 60%);
+}
+
+.yj-mood-heated::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: linear-gradient(90deg, transparent, rgba(220, 38, 38, 0.55), transparent);
+  pointer-events: none;
+  z-index: 35;
+}
+
+/* 达成共识结案时：整页微微泛起暖绿 */
+.yj-mood-celebrate {
+  background-image: radial-gradient(900px 320px at 50% 0%, rgba(16, 185, 129, 0.12) 0%, transparent 60%);
+}
+
+@keyframes yj-confetti-fall {
+  0% {
+    transform: translateY(-10vh) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(110vh) rotate(720deg);
+    opacity: 0;
+  }
+}
+
+.yj-confetti-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  overflow: hidden;
+}
+
+.yj-confetti-piece {
+  position: absolute;
+  top: -4vh;
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  animation: yj-confetti-fall linear forwards;
+}
+
+/* 利益显微镜：44px 触摸热区 + 28px 手柄，手指横向拖动、页面纵向滚动互不抢手势 */
+.interest-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.interest-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #99f6e4;
+}
+
+.interest-range::-webkit-slider-thumb {
+  width: 28px;
+  height: 28px;
+  margin-top: -11px;
+  border: 3px solid #fff;
+  border-radius: 999px;
+  background: #0f766e;
+  box-shadow: 0 1px 5px rgb(15 118 110 / 35%);
+  -webkit-appearance: none;
+}
+
+.interest-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #99f6e4;
+}
+
+.interest-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border: 3px solid #fff;
+  border-radius: 999px;
+  background: #0f766e;
+  box-shadow: 0 1px 5px rgb(15 118 110 / 35%);
+}
+
+.interest-range:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* 打印 / 导出 PDF：只保留纪要或海报本体 */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #fff !important;
+  }
+
+  .minutes-sheet,
+  .poster-sheet,
+  .covenant-sheet,
+  .weekly-board {
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  .community-main,
+  .weekly-board-section {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .weekly-board {
+    border-radius: 0 !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .weekly-board li {
+    break-inside: avoid;
+  }
+
+  @page {
+    margin: 14mm;
+  }
+}
+

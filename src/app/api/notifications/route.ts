@@ -1,0 +1,77 @@
+import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { buildNotifications } from "@/lib/notifications";
+
+/** 站内通知中心：由任务、议见厅关键事件与复议记录实时聚合 */
+export async function GET() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "UNAUTHORIZED", items: [], unread_count: 0 }, { status: 401 });
+
+  const admin = createAdminClient();
+  const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+
+  const [{ data: memberships }, { data: tasks }, { data: readRows }] = await Promise.all([
+    admin.from("issue_members").select("issue_id").eq("user_id", user.id).limit(500),
+    admin
+      .from("tasks")
+      .select("id, issue_id, description, due_date, status, created_at")
+      .eq("assignee", user.id)
+      .neq("status", "done")
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(30),
+    admin
+      .from("audit_logs")
+      .select("metadata")
+      .eq("actor_id", user.id)
+      .eq("action", "notification_read")
+      .order("created_at", { ascending: false })
+      .limit(500),
+  ]);
+
+  const issueIds = [...new Set((memberships ?? []).map((row) => row.issue_id as string))];
+  const [messagesResult, reconsiderResult] = await Promise.all([
+    issueIds.length
+      ? admin
+          .from("room_messages")
+          .select("id, issue_id, sender_id, body, payload, created_at")
+          .in("issue_id", issueIds)
+          .gte("created_at", since)
+          .order("created_at", { ascending: false })
+          .limit(300)
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    issueIds.length
+      ? admin
+          .from("audit_logs")
+          .select("id, target_id, created_at")
+          .eq("action", "reconsideration_granted")
+          .in("target_id", issueIds)
+          .gte("created_at", since)
+          .order("created_at", { ascending: false })
+          .limit(50)
+      : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+  ]);
+
+  const readIds = (readRows ?? [])
+    .map((row) => {
+      const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+      return typeof metadata.notification_id === "string" ? metadata.notification_id : "";
+    })
+    .filter(Boolean);
+
+  const payload = buildNotifications({
+    userId: user.id,
+    messages: (messagesResult.data ?? []) as never,
+    tasks: (tasks ?? []) as never,
+    reconsiderations: ((reconsiderResult.data ?? []) as Array<{ id: string; target_id: string; created_at: string }>)
+      .filter((row) => row.target_id)
+      .map((row) => ({ id: row.id, issue_id: row.target_id, created_at: row.created_at })),
+    readIds,
+  });
+
+  return NextResponse.json(payload);
+}
