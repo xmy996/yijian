@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { chatJsonDetailed, isAiUnavailable, AI_UNAVAILABLE_MESSAGE } from "@/lib/llm";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 import { hasVerdictLanguage, inspectUserPrompt, pickShape } from "@/lib/ai-guard";
 import { getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
 import { getIssueScope, getIssueScopeMap } from "@/lib/server/grid-store";
@@ -507,6 +508,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       { status: 401 }
     );
   }
+  const limited = await guardAiRequest(context.userId);
+  if (limited) return limited;
 
   let body: {
     message?: unknown;

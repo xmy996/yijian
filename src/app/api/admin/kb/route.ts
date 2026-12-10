@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getUserCommunity } from "@/lib/server/community-store";
 import { embedQuery } from "@/lib/embeddings";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 import type { KbLayer } from "@/lib/kb";
 
 const LAYERS: KbLayer[] = ["normative", "case", "procedural"];
@@ -27,6 +28,8 @@ export async function POST(request: Request) {
       { status: 403 }
     );
   }
+  const limited = await guardAiRequest(user.id);
+  if (limited) return limited;
 
   let body: { layer?: unknown; title?: unknown; content?: unknown; source_ref?: unknown };
   try {

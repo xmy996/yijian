@@ -23,9 +23,14 @@ export async function GET(request: Request) {
   if (
     !/^https?:$/.test(target.protocol) ||
     !allowedHosts.has(target.host) ||
-    !target.pathname.startsWith("/issue/")
+    !(
+      target.pathname.startsWith("/issue/") ||
+      target.pathname === "/" ||
+      target.pathname === "/community" ||
+      target.pathname === "/login"
+    )
   ) {
-    return NextResponse.json({ error: "URL_NOT_ALLOWED", message: "只允许为本站议题链接生成二维码" }, { status: 400 });
+    return NextResponse.json({ error: "URL_NOT_ALLOWED", message: "只允许为本站议题与社区页面生成二维码" }, { status: 400 });
   }
 
   try {

@@ -8,8 +8,27 @@ import { isProtectedPath, loginUrlFor } from "@/lib/auth-routes";
  * - 已登录访问 /login → 首页
  * - 只匹配这三类路径，避免拖慢公开页面的首屏。
  */
+/**
+ * 明显的脚本 / 爬虫 UA：在 API 层直接拒绝，避免被批量刷接口。
+ * 只拦 API，不拦页面（页面仍由登录守卫控制）。
+ */
+const BOT_UA = /python-requests|python-urllib|scrapy|curl\/|wget\/|go-http-client|java\/|okhttp|libwww-perl|axios\//i;
+
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+
+  // API 层 UA 过滤：curl / python-requests 等脚本直接 403
+  if (pathname.startsWith("/api/")) {
+    const ua = request.headers.get("user-agent") ?? "";
+    if (BOT_UA.test(ua)) {
+      return NextResponse.json(
+        { error: "BOT_BLOCKED", message: "检测到自动化脚本访问，请使用浏览器正常使用议见。" },
+        { status: 403 }
+      );
+    }
+    return NextResponse.next();
+  }
+
   const isLogin = pathname === "/login";
   if (!isLogin && !isProtectedPath(pathname)) return NextResponse.next();
 
@@ -54,5 +73,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/login", "/me/:path*", "/console/:path*"],
+  matcher: ["/api/:path*", "/login", "/me/:path*", "/console/:path*"],
 };

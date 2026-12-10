@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { chatJsonDetailed, isAiUnavailable, AI_UNAVAILABLE_MESSAGE } from "@/lib/llm";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 import { heatFromBodies, HEAT_META } from "@/lib/sentiment";
 
 /** 划重点：只看最近这么多条，避免 prompt 过长，也贴合“刚发生了什么” */
@@ -31,6 +32,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!context.isMember && !context.isHost) {
     return NextResponse.json({ error: "NOT_ISSUE_MEMBER" }, { status: 403 });
   }
+  const limited = await guardAiRequest(context.userId);
+  if (limited) return limited;
 
   const admin = createAdminClient();
   const [{ data: issueRow }, { data: rows }] = await Promise.all([

@@ -10,6 +10,7 @@ import type { IssueStage } from "@/lib/stage-machine";
 import { BUILDING_OPTIONS, scopeLabel } from "@/lib/grid";
 import { CASE_TEMPLATES } from "@/lib/case-templates";
 import { OnboardingTour } from "@/components/onboarding-tour";
+import { XiaoyiAssistant } from "@/components/xiaoyi-assistant";
 import { IssueListSkeleton } from "@/components/ui/skeleton";
 import type { ConflictItem } from "@/lib/issue-conflict";
 
@@ -107,6 +108,10 @@ export default function HomePage() {
   const [conflictLoading, setConflictLoading] = useState(false);
   const [conflictAcknowledged, setConflictAcknowledged] = useState(false);
   const hasConflict = conflicts.length > 0 || Boolean(poolWarning);
+  // 雷区预警：创建议题前，比对本社区历史结案议题（同一话题吵过架 / 没谈拢）
+  const [memoryHints, setMemoryHints] = useState<
+    Array<{ issue_id: string; title: string; month_label: string; blocked_point: string; url: string }>
+  >([]);
 
   // 用户修改标题/描述/预算后，旧的冲突结论失效，需要重新预检
   useEffect(() => {
@@ -114,6 +119,33 @@ export default function HomePage() {
     setPoolWarning(null);
     setConflictAcknowledged(false);
   }, [title, description, budget]);
+
+  // 雷区预警（创建议题前）：输入标题/描述后延迟比对历史结案议题，只提示、不拦截
+  useEffect(() => {
+    if (!open) {
+      setMemoryHints([]);
+      return;
+    }
+    const handle = setTimeout(() => {
+      const q = `${title} ${description}`.trim();
+      if (q.length < 2) {
+        setMemoryHints([]);
+        return;
+      }
+      const params = new URLSearchParams({ title: title.trim(), description: description.trim() });
+      void fetch(`/api/issues/memory?${params.toString()}`, { cache: "no-store" })
+        .then(async (response) =>
+          response.ok
+            ? ((await response.json()) as { memories?: typeof memoryHints })
+            : null
+        )
+        .then((payload) => {
+          setMemoryHints(payload?.memories ?? []);
+        })
+        .catch(() => undefined);
+    }, 500);
+    return () => clearTimeout(handle);
+  }, [open, title, description]);
 
   const isPoll = template === "quick_poll";
   const validPollOptions = pollOptions.map((o) => o.trim()).filter(Boolean);
@@ -599,6 +631,8 @@ export default function HomePage() {
         </p>
       </main>
 
+      <XiaoyiAssistant context="home" />
+
       {open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
@@ -858,6 +892,26 @@ export default function HomePage() {
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+
+            {memoryHints.length > 0 && (
+              <div
+                data-testid="memory-hint-banner"
+                className="mt-5 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-sm"
+              >
+                <p className="flex items-center gap-1.5 font-medium text-sky-900">
+                  <span aria-hidden>💡</span> 本小区有过类似的历史讨论
+                </p>
+                {memoryHints.map((hint) => (
+                  <p key={hint.issue_id} className="mt-2 text-xs leading-5 text-sky-900/85">
+                    {hint.month_label || "此前"}讨论过【{hint.title}】
+                    {hint.blocked_point ? `，当时的卡点是「${hint.blocked_point}」` : ""}。
+                    <a href={hint.url} target="_blank" rel="noreferrer" className="ml-1 underline underline-offset-2">
+                      看上次记录
+                    </a>
+                  </p>
+                ))}
               </div>
             )}
 

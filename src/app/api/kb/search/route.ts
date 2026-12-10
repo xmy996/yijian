@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { buildKbResponse, mergeKbRows, type KbLayer, type KbResultRow } from "@/lib/kb";
+import { buildPolicyLead, deriveQueryTerms, isLocalPolicy } from "@/lib/kb-priority";
 import { embedQuery } from "@/lib/embeddings";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 
 const LAYERS: KbLayer[] = ["normative", "case", "procedural"];
 
@@ -34,6 +36,8 @@ export async function POST(request: Request) {
   if (!context.isMember && !context.isHost) {
     return NextResponse.json({ error: "NOT_ISSUE_MEMBER", message: "你不是该议题成员，无法检索议题依据" }, { status: 403 });
   }
+  const limited = await guardAiRequest(context.userId);
+  if (limited) return limited;
 
   const admin = createAdminClient();
   let rows: KbResultRow[] = [];
@@ -67,17 +71,21 @@ export async function POST(request: Request) {
     rows = ((data ?? []) as KbResultRow[]).map((row) => ({ ...row, similarity: null }));
   }
 
-  // 社区专属知识优先：即使向量检索没命中，也补一次本社区的关键词检索并置顶
-  const communityPattern = sanitizePattern(query);
+  // 社区专属知识优先：即使向量检索没命中，也补一次本社区的关键词检索并置顶。
+  // 用「去掉疑问词与后缀」的多关键词 OR 匹配，避免「停车费该不该涨」对不上《停车规约》。
+  const communityTerms = deriveQueryTerms(query);
   let communityRows: KbResultRow[] = [];
-  if (communityPattern) {
+  if (communityTerms.length > 0) {
+    const orExpr = communityTerms
+      .flatMap((term) => [`title.ilike.%${term}%`, `content.ilike.%${term}%`])
+      .join(",");
     let builder = admin
       .from("kb_entries")
       .select("id, layer, title, content, source_ref, community_id")
       .eq("approved", true)
       .eq("community_id", communityId)
-      .or(`title.ilike.%${communityPattern}%,content.ilike.%${communityPattern}%`)
-      .limit(4);
+      .or(orExpr)
+      .limit(6);
     if (layer) builder = builder.eq("layer", layer);
     const { data } = await builder;
     communityRows = ((data ?? []) as KbResultRow[]).map((row) => ({ ...row, similarity: null }));
@@ -86,7 +94,8 @@ export async function POST(request: Request) {
 
   // 未经居委会核实的 AI 经验卡片：仍可被检索到，但必须明确标注“仅供参考”，不得当作正式依据
   let unverifiedRows: KbResultRow[] = [];
-  if (communityPattern && (!layer || layer === "case")) {
+  const unverifiedPattern = communityTerms[0] ?? sanitizePattern(query);
+  if (unverifiedPattern && (!layer || layer === "case")) {
     const { data } = await admin
       .from("kb_entries")
       .select("id, layer, title, content, source_ref, community_id")
@@ -94,7 +103,7 @@ export async function POST(request: Request) {
       .eq("approved", false)
       .eq("community_id", communityId)
       .ilike("title", "【AI复盘】%")
-      .or(`title.ilike.%${communityPattern}%,content.ilike.%${communityPattern}%`)
+      .or(`title.ilike.%${unverifiedPattern}%,content.ilike.%${unverifiedPattern}%`)
       .limit(3);
     unverifiedRows = ((data ?? []) as KbResultRow[]).map((row) => ({
       ...row,
@@ -110,6 +119,9 @@ export async function POST(request: Request) {
   );
 
   const response = buildKbResponse(rows, retrieval);
+  // 「土规矩优先」：本小区公约/规约排在法规之前，并给出可读的提示语
+  const policy_lead = buildPolicyLead(response.results, communityId);
+  const local_policy_count = response.results.filter((row) => isLocalPolicy(row, communityId)).length;
 
   if (response.results.length > 0) {
     // 第三阶段起按消息粒度记录；没有 message_id 时退回议题粒度（历史行为）
@@ -124,5 +136,5 @@ export async function POST(request: Request) {
     );
   }
 
-  return NextResponse.json(response);
+  return NextResponse.json({ ...response, policy_lead, local_policy_count });
 }

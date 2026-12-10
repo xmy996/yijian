@@ -1,14 +1,47 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { checkMessagePolicy } from "@/lib/message-policy";
 import { maybeInterveneOnTension } from "@/lib/server/host-messages";
 import { isUserMuted } from "@/lib/server/moderation-store";
+import { toGuestMessage } from "@/lib/privacy-mask";
+
+/** 访客最多看最近 50 条，且不可继续下拉翻历史，避免整站被爬 */
+const GUEST_LIMIT = 50;
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const context = await loadIssueContext(id);
+
+  // 访客模式：未登录也能看公开议题的最近 50 条，但所有隐私字段掩码、禁止翻页
   if (!context) {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      const admin = createAdminClient();
+      const { data: issueRow } = await admin.from("issues").select("id").eq("id", id).maybeSingle();
+      if (!issueRow) {
+        return NextResponse.json({ error: "NOT_FOUND", message: "议题不存在" }, { status: 404 });
+      }
+      const { data: guestRows, error: guestError } = await admin
+        .from("room_messages")
+        .select("*")
+        .eq("issue_id", id)
+        .order("created_at", { ascending: false })
+        .limit(GUEST_LIMIT);
+      if (guestError) {
+        return NextResponse.json({ error: "MESSAGE_LOAD_FAILED", message: guestError.message }, { status: 500 });
+      }
+      return NextResponse.json({
+        messages: (guestRows ?? []).slice().reverse().map((row) => toGuestMessage(row)),
+        has_more: false,
+        guest: true,
+        guest_limit: GUEST_LIMIT,
+      });
+    }
     return NextResponse.json({ error: "UNAUTHORIZED_OR_NOT_FOUND", message: "请先登录，且议题需存在" }, { status: 401 });
   }
   const canRead =

@@ -11,6 +11,7 @@ import {
   type SandboxDifficulty,
   type SandboxPersona,
 } from "@/lib/sandbox";
+import { XiaoyiLoadingFigure } from "@/components/room/xiaoyi-mascot";
 
 interface Turn {
   role: "user" | "assistant";
@@ -588,6 +589,15 @@ export function CompanionDrawer({
             <p className="mb-2 rounded-lg bg-stone-100 px-2 py-1 text-[11px] text-stone-600">
               识别中：{live}
             </p>
+          )}
+          {loading && (
+            <div className="mb-2 flex items-center gap-2 rounded-xl border border-orange-100 bg-orange-50/70 px-2.5 py-1.5">
+              <XiaoyiLoadingFigure size={42} />
+              <div>
+                <p className="text-[11px] font-medium text-orange-900">小议正在查阅卷宗……</p>
+                <p className="text-[10px] text-orange-900/60">只整理表达与依据，不替你表态。</p>
+              </div>
+            </div>
           )}
           <div className="flex items-end gap-2">
             <textarea

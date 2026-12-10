@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { ChinaRegionCascade, type RegionSelection } from "@/components/china-region-cascade";
+import { DangerConfirmDialog } from "@/components/console/danger-confirm-dialog";
 import { formatRegionAddress } from "@/lib/community-settings";
 
 type Section = "basic" | "ai" | "team" | "data";
@@ -95,6 +96,8 @@ export function SystemSettingsPanel({
 
   // 数据与安全
   const [resetName, setResetName] = useState("");
+  // 高危操作二次验证：blank = 清空测试数据；create = 初始化新社区
+  const [dangerMode, setDangerMode] = useState<"blank" | "create" | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [blankResetBusy, setBlankResetBusy] = useState(false);
 
@@ -294,12 +297,12 @@ export function SystemSettingsPanel({
 
   async function resetToBlank() {
     if (blankResetBusy) return;
-    const confirmed = window.confirm(
-      "确定清空当前社区的所有测试数据吗？\n\n议题、消息、立场卡、方案包、谈拢卡、任务、社区专属案例和楼栋绑定都会被清空，且无法恢复。\n不会删除你的登录账号与全局政策知识。"
-    );
-    if (!confirmed) return;
-    const typed = window.prompt("请输入“清空”两个字确认（输入其他内容将取消）：");
-    if (typed?.trim() !== "清空") return;
+    // 二次验证：需手动输入当前小区名称
+    setDangerMode("blank");
+  }
+
+  async function performBlankReset() {
+    setDangerMode(null);
     setBlankResetBusy(true);
     setNotice(null);
     try {
@@ -320,10 +323,13 @@ export function SystemSettingsPanel({
   async function resetCommunity() {
     const target = resetName.trim();
     if (target.length < 2 || resetBusy) return;
-    const confirmed = window.confirm(
-      `确定初始化“${target}”吗？\n\n当前社区的演示议题、消息、社区专属案例和楼栋绑定将被清空，且无法恢复。`
-    );
-    if (!confirmed) return;
+    // 二次验证：需手动输入将创建的小区名称
+    setDangerMode("create");
+  }
+
+  async function performCommunityReset() {
+    const target = resetName.trim();
+    setDangerMode(null);
     setResetBusy(true);
     setNotice(null);
     try {
@@ -760,6 +766,24 @@ export function SystemSettingsPanel({
           </div>
         </div>
       )}
+
+      <DangerConfirmDialog
+        open={dangerMode !== null}
+        title={dangerMode === "create" ? "初始化新社区" : "清空当前社区测试数据"}
+        description={
+          dangerMode === "create"
+            ? `当前社区的议题、消息、社区专属案例和楼栋绑定将被清空，且无法恢复。\n登录账号与全局政策知识不会删除。`
+            : "议题、消息、立场卡、方案包、谈拢卡、任务、社区专属案例和楼栋绑定都会被清空，且无法恢复。\n登录账号与全局政策知识不会删除。"
+        }
+        keyword={dangerMode === "create" ? resetName.trim() : name.trim() || "清空数据"}
+        confirmLabel={dangerMode === "create" ? "清空并创建" : "确认清空"}
+        busy={dangerMode === "create" ? resetBusy : blankResetBusy}
+        onCancel={() => setDangerMode(null)}
+        onConfirm={() => {
+          if (dangerMode === "create") void performCommunityReset();
+          else if (dangerMode === "blank") void performBlankReset();
+        }}
+      />
     </section>
   );
 }

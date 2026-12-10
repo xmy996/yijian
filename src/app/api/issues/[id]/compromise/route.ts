@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { chatJsonDetailed } from "@/lib/llm";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 import { computeGaps, extractInterestValues, formatMetric, normalizeMetricDefinitions } from "@/lib/interest-metrics";
 import { detectLoop } from "@/lib/pause-rules";
 import { loadRoundSnapshots } from "@/lib/server/stage3-data";
@@ -22,6 +23,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   if (!context.isMember && !context.isHost) {
     return NextResponse.json({ error: "NOT_ISSUE_MEMBER" }, { status: 403 });
   }
+  const limited = await guardAiRequest(context.userId);
+  if (limited) return limited;
   if (!["POSITIONING", "HYBRIDIZING"].includes(context.issue.current_stage)) {
     return NextResponse.json({ created: false, reason: "当前阶段不需要折中逼近提示" });
   }

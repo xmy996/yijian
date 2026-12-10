@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
 import { CommunityTimeline } from "@/components/console/community-timeline";
 import { Skeleton } from "@/components/ui/skeleton";
 import { COMMUNITY_TAG_OPTIONS } from "@/lib/community";
 import { GRID_CSV_TEMPLATE, parseGridCsv, type GridImportRow } from "@/lib/grid-import";
+import { drawWarReport, measureWarReport, WAR_WIDTH, type WarReportModel } from "@/lib/war-report-canvas";
+import { XiaoyiAssistant } from "@/components/xiaoyi-assistant";
 import { templateLabel, type IssueListItem, type KbReviewItem } from "@/lib/app-options";
 import {
   formatDays,
@@ -117,6 +119,12 @@ export default function AdminConsolePage() {
   const [modelTestResult, setModelTestResult] = useState<{ ok: boolean; error: string | null } | null>(null);
   const [effectiveness, setEffectiveness] = useState<EffectivenessData | null>(null);
   const [effLoading, setEffLoading] = useState(false);
+  // 治理战报长图
+  const [warBusy, setWarBusy] = useState(false);
+  const [warNotice, setWarNotice] = useState<string | null>(null);
+  const [warPreview, setWarPreview] = useState<string | null>(null);
+  const [warModel, setWarModel] = useState<WarReportModel | null>(null);
+  const warCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [pool, setPool] = useState<{
     total: number;
     year: number;
@@ -203,6 +211,51 @@ export default function AdminConsolePage() {
       active = false;
     };
   }, []);
+
+  /** 生成《社区治理战报》长图：真实数据 + 社区二维码，可直接长按保存或下载。 */
+  async function generateWarReport() {
+    if (warBusy) return;
+    setWarBusy(true);
+    setWarNotice(null);
+    setWarPreview(null);
+    try {
+      const response = await fetch("/api/admin/war-report", { cache: "no-store" });
+      const payload = (await response.json()) as WarReportModel & { message?: string; error?: string };
+      if (!response.ok) throw new Error(payload.message ?? payload.error ?? "战报生成失败");
+
+      const model: WarReportModel = {
+        community_name: payload.community_name,
+        month_label: payload.month_label,
+        stats: payload.stats,
+        facts: payload.facts ?? [],
+      };
+      setWarModel(model);
+
+      const canvas = warCanvasRef.current;
+      const ctx = canvas?.getContext("2d");
+      if (!canvas || !ctx) throw new Error("当前浏览器不支持 Canvas，请换一个浏览器再试");
+
+      // 二维码加载失败不影响长图生成
+      const qrImage = await new Promise<HTMLImageElement | null>((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => resolve(null);
+        image.src = `/api/qr?size=240&url=${encodeURIComponent(`${window.location.origin}/community`)}`;
+      });
+
+      const scale = 3;
+      const height = measureWarReport(ctx, model);
+      canvas.width = WAR_WIDTH * scale;
+      canvas.height = height * scale;
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      drawWarReport(ctx, model, qrImage);
+      setWarPreview(canvas.toDataURL("image/png"));
+    } catch (reason) {
+      setWarNotice(reason instanceof Error ? reason.message : "战报生成失败");
+    } finally {
+      setWarBusy(false);
+    }
+  }
 
   async function resetToBlank() {
     if (blankResetBusy) return;
@@ -1691,6 +1744,59 @@ export default function AdminConsolePage() {
                 </div>
               </>
             )}
+
+            <div
+              data-testid="war-report"
+              className="rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50 to-teal-50/60 p-4 shadow-sm"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-medium text-stone-900">生成社区治理战报长图</h3>
+                  <p className="mt-1 text-xs leading-5 text-stone-600">
+                    把本月讨论的议题、达成的共识、办结的实事排成一张长图，底部带本社区二维码。
+                    生成后可长按保存，发到业主群和朋友圈。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void generateWarReport()}
+                  disabled={warBusy}
+                  data-testid="generate-war-report"
+                  className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  {warBusy ? "正在生成…" : "生成战报长图"}
+                </button>
+              </div>
+
+              {warNotice && (
+                <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-800">{warNotice}</p>
+              )}
+
+              {/* 绘制用画布：生成前隐藏 */}
+              <canvas ref={warCanvasRef} className="hidden" aria-hidden />
+
+              {warPreview && (
+                <div className="mt-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={warPreview}
+                    alt={`${warModel?.community_name ?? "社区"}治理战报长图`}
+                    className="mx-auto w-full max-w-[300px] rounded-xl border border-orange-200 shadow-sm"
+                  />
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                    <a
+                      href={warPreview}
+                      download={`${warModel?.community_name ?? "社区"}-${warModel?.month_label ?? ""}治理战报.png`}
+                      data-testid="download-war-report"
+                      className="rounded-lg bg-teal-700 px-3 py-1.5 text-[11px] font-medium text-white"
+                    >
+                      下载长图
+                    </a>
+                    <span className="text-[11px] text-stone-500">手机端可长按图片保存</span>
+                  </div>
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -2108,6 +2214,7 @@ export default function AdminConsolePage() {
           />
         )}
       </main>
+      <XiaoyiAssistant context="console" />
     </>
   );
 }

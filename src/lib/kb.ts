@@ -21,6 +21,10 @@ export interface KbResponse {
   insufficient_evidence: boolean;
   message: string | null;
   retrieval: "vector" | "keyword_fallback";
+  /** 「土规矩优先」提示语：本小区公约/规约排在法规之前 */
+  policy_lead?: string | null;
+  /** 本次命中里属于本小区的条目数 */
+  local_policy_count?: number;
 }
 
 /**

@@ -4,17 +4,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
 import { AvatarFigure } from "@/components/avatar";
-import {
-  AVATAR_ACCESSORY_OPTIONS,
-  AVATAR_BG_OPTIONS,
-  AVATAR_EXPRESSION_OPTIONS,
-  AVATAR_FACE_OPTIONS,
-  AVATAR_HAIRSTYLE_OPTIONS,
-  AVATAR_SKIN_OPTIONS,
-  DEFAULT_AVATAR,
-  normalizeAvatar,
-  type AvatarConfig,
-} from "@/lib/avatar";
+import { AvatarStudio } from "@/components/avatar-studio";
+import type { HonorBadge } from "@/lib/honors";
+import { DEFAULT_AVATAR, normalizeAvatar, type AvatarConfig } from "@/lib/avatar";
 import { MePageSkeleton } from "@/components/ui/skeleton";
 import {
   CONCERN_DOMAIN_OPTIONS,
@@ -131,15 +123,18 @@ export default function MePage() {
     points: number;
   } | null>(null);
   const [identityTags, setIdentityTags] = useState<string[]>([]);
+  const [honors, setHonors] = useState<HonorBadge[]>([]);
+  const [openHonor, setOpenHonor] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [meResponse, avatarResponse, tasksResponse, sessionResponse] = await Promise.all([
+      const [meResponse, avatarResponse, tasksResponse, sessionResponse, honorsResponse] = await Promise.all([
         fetch("/api/me").catch(() => null),
         fetch("/api/avatar").catch(() => null),
         fetch("/api/me/tasks").catch(() => null),
         fetch("/api/session", { cache: "no-store" }).catch(() => null),
+        fetch("/api/me/honors", { cache: "no-store" }).catch(() => null),
       ]);
       try {
         if (!meResponse) throw new Error("画像加载失败");
@@ -165,6 +160,10 @@ export default function MePage() {
         if (tasksResponse?.ok) {
           const taskPayload = (await tasksResponse.json()) as { tasks?: MyTask[] };
           if (active) setMyTasks(taskPayload.tasks ?? []);
+        }
+        if (honorsResponse?.ok) {
+          const honorPayload = (await honorsResponse.json()) as { badges?: HonorBadge[] };
+          if (active) setHonors(honorPayload.badges ?? []);
         }
         if (sessionResponse?.ok) {
           const sessionPayload = (await sessionResponse.json()) as {
@@ -527,6 +526,77 @@ export default function MePage() {
               </div>
             </section>
 
+            {/* 社区高光档案 */}
+            <section data-testid="my-honors" className="mt-5">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-sm font-medium text-stone-700">社区高光档案</h2>
+                <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] text-orange-800 ring-1 ring-orange-100">
+                  {honors.length} 枚徽章
+                </span>
+              </div>
+              <p className="mt-1 px-1 text-xs text-stone-500">
+                主动让步、立场被写进谈拢卡，都会在这里留下记录。点击徽章看当时的发言与结案。
+              </p>
+
+              {honors.length === 0 ? (
+                <p className="mt-2 rounded-2xl bg-white/70 p-4 text-xs text-stone-500 shadow-sm">
+                  还没有徽章。第一次在议题里主动提出可交换的条件，就有可能获得【破冰先锋】。
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {honors.map((badge) => {
+                    const expanded = openHonor === badge.kind;
+                    return (
+                      <li key={badge.kind} className="rounded-2xl bg-white/85 p-3.5 shadow-sm">
+                        <button
+                          type="button"
+                          data-testid={`honor-${badge.kind}`}
+                          onClick={() => setOpenHonor(expanded ? null : badge.kind)}
+                          className="flex w-full items-start gap-3 text-left"
+                        >
+                          <span aria-hidden className="text-2xl leading-7">
+                            {badge.emoji}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-2">
+                              <span className="text-sm font-semibold text-stone-900">【{badge.label}】</span>
+                              {badge.count > 1 && (
+                                <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] text-orange-700">
+                                  ×{badge.count}
+                                </span>
+                              )}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] leading-5 text-stone-500">{badge.blurb}</span>
+                          </span>
+                          <span className="shrink-0 text-[11px] text-stone-400">{expanded ? "收起" : "看记录"}</span>
+                        </button>
+                        {expanded && (
+                          <ul className="mt-2 space-y-1.5 border-t border-stone-100 pt-2">
+                            {badge.evidence.map((evidence, index) => (
+                              <li key={`${evidence.issue_id}-${index}`} className="text-[11px] leading-5 text-stone-600">
+                                <Link
+                                  href={`/issue/${evidence.issue_id}/minutes`}
+                                  className="font-medium text-teal-700 underline-offset-2 hover:underline"
+                                >
+                                  {evidence.issue_title}
+                                </Link>
+                                {evidence.date && (
+                                  <span className="ml-1 text-stone-400">
+                                    {new Date(evidence.date).toLocaleDateString("zh-CN")}
+                                  </span>
+                                )}
+                                <span className="mt-0.5 block text-stone-500">{evidence.excerpt}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
             {/* 我的任务 */}
             <section data-testid="my-tasks" className="mt-5">
               <div className="flex items-center justify-between px-1">
@@ -705,7 +775,7 @@ export default function MePage() {
             <div>
               <h2 className="text-sm font-medium">捏一个我</h2>
               <p className="mt-1 text-xs text-stone-500">
-                脸型、发型、肤色、表情、配饰自由组合，不用上传照片。
+                脸型、肤色、发型、五官、服装、配件、道具、场景底色自由组合，150px 实时预览，不用上传照片。
               </p>
             </div>
             <span className="rounded-full bg-orange-50 px-2.5 py-1 text-[11px] text-orange-700 ring-1 ring-orange-100">
@@ -713,174 +783,15 @@ export default function MePage() {
             </span>
           </div>
 
-          <div className="mt-5 grid gap-6 lg:grid-cols-[210px_1fr]">
-            <div className="flex flex-col items-center gap-3">
-              <div className="rounded-[2rem] bg-gradient-to-b from-orange-50 to-white p-4 shadow-inner">
-                <AvatarFigure avatar={avatar} size={150} className="rounded-[1.75rem]" />
-              </div>
-              <span className="text-center text-[11px] text-stone-400">这就是你在议见厅里的样子</span>
-              <button
-                type="button"
-                onClick={saveAvatar}
-                disabled={avatarSaving}
-                className="w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-teal-800 active:scale-95 disabled:opacity-50"
-              >
-                {avatarSaving ? "保存中…" : "一键保存为头像"}
-              </button>
-            </div>
-
-            <div className="space-y-5">
-              <div>
-                <h3 className="text-xs font-medium text-stone-500">脸型</h3>
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  {AVATAR_FACE_OPTIONS.map((option) => {
-                    const active = avatar.face === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => {
-                          setAvatarNotice(null);
-                          setAvatar((prev) => ({ ...prev, face: option.value }));
-                        }}
-                        className={`flex flex-col items-center gap-1 rounded-xl p-2 transition active:scale-95 ${
-                          active ? "bg-orange-50 ring-2 ring-orange-300" : "bg-stone-50 ring-1 ring-transparent hover:ring-orange-200"
-                        }`}
-                      >
-                        <AvatarFigure avatar={{ ...avatar, face: option.value, accessory: "none" }} size={42} />
-                        <span className="text-[11px] font-medium text-stone-700">{option.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <h3 className="text-xs font-medium text-stone-500">发型</h3>
-                <div className="mt-2 grid grid-cols-5 gap-2">
-                  {AVATAR_HAIRSTYLE_OPTIONS.map((option) => {
-                    const active = avatar.hairstyle === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => {
-                          setAvatarNotice(null);
-                          setAvatar((prev) => ({ ...prev, hairstyle: option.value }));
-                        }}
-                        className={`flex flex-col items-center gap-1 rounded-xl p-1.5 transition active:scale-95 ${
-                          active ? "bg-orange-50 ring-2 ring-orange-300" : "bg-stone-50 ring-1 ring-transparent hover:ring-orange-200"
-                        }`}
-                      >
-                        <AvatarFigure avatar={{ ...avatar, hairstyle: option.value, accessory: "none" }} size={36} />
-                        <span className="text-[10px] text-stone-600">{option.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-6">
-                <div>
-                  <h3 className="text-xs font-medium text-stone-500">肤色</h3>
-                  <div className="mt-2 flex gap-2">
-                    {AVATAR_SKIN_OPTIONS.map((option) => {
-                      const active = avatar.skin === option.value;
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          aria-label={option.label}
-                          aria-pressed={active}
-                          onClick={() => {
-                            setAvatarNotice(null);
-                            setAvatar((prev) => ({ ...prev, skin: option.value }));
-                          }}
-                          className={`h-10 w-10 rounded-full border-2 shadow transition active:scale-95 ${
-                            active ? "border-orange-500 ring-2 ring-orange-200" : "border-white"
-                          }`}
-                          style={{ backgroundColor: option.color }}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="text-xs font-medium text-stone-500">表情</h3>
-                  <div className="mt-2 flex gap-2">
-                    {AVATAR_EXPRESSION_OPTIONS.map((option) => {
-                      const active = avatar.expression === option.value;
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          onClick={() => {
-                            setAvatarNotice(null);
-                            setAvatar((prev) => ({ ...prev, expression: option.value }));
-                          }}
-                          className={`rounded-xl p-1.5 text-[11px] transition active:scale-95 ${
-                            active ? "bg-orange-50 text-orange-800 ring-2 ring-orange-300" : "bg-stone-50 text-stone-600 ring-1 ring-transparent hover:ring-orange-200"
-                          }`}
-                        >
-                          {option.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="text-xs font-medium text-stone-500">配饰</h3>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {AVATAR_ACCESSORY_OPTIONS.map((option) => {
-                    const active = avatar.accessory === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => {
-                          setAvatarNotice(null);
-                          setAvatar((prev) => ({ ...prev, accessory: option.value }));
-                        }}
-                        className={`rounded-xl px-3 py-1.5 text-[11px] transition active:scale-95 ${
-                          active ? "bg-orange-600 text-white shadow-sm" : "bg-stone-50 text-stone-600 hover:bg-orange-50"
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <h3 className="text-xs font-medium text-stone-500">背景色</h3>
-                <div className="mt-2 flex gap-2">
-                  {AVATAR_BG_OPTIONS.map((option) => {
-                    const active = avatar.bg === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-label={option.label}
-                        aria-pressed={active}
-                        onClick={() => {
-                          setAvatarNotice(null);
-                          setAvatar((prev) => ({ ...prev, bg: option.value }));
-                        }}
-                        className={`h-9 w-9 rounded-xl border-2 shadow transition active:scale-95 ${
-                          active ? "border-orange-500 ring-2 ring-orange-200" : "border-white"
-                        }`}
-                        style={{ backgroundColor: option.color }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
+          <AvatarStudio
+            avatar={avatar}
+            onChange={(patch) => {
+              setAvatarNotice(null);
+              setAvatar((prev) => ({ ...prev, ...patch }));
+            }}
+            onSave={() => void saveAvatar()}
+            saving={avatarSaving}
+          />
 
           {avatarNotice && (
             <p className="mt-4 rounded-xl bg-teal-50 p-3 text-xs leading-5 text-teal-800">{avatarNotice}</p>

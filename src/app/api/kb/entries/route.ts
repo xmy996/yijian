@@ -5,6 +5,7 @@ import { DEFAULT_COMMUNITY_ID } from "@/lib/community";
 import { getUserCommunity } from "@/lib/server/community-store";
 import { mergeKbRows, prioritizeCommunityRows, type KbLayer } from "@/lib/kb";
 import { embedQuery } from "@/lib/embeddings";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 
 const LAYERS: KbLayer[] = ["normative", "case", "procedural"];
 const COLUMNS = "id, layer, title, content, source_ref, community_id, created_at";
@@ -73,6 +74,11 @@ export async function GET(request: Request) {
   let retrieval: "keyword" | "mixed" = "keyword";
 
   if (pattern && rows.length < 5) {
+    // 只有需要走向量检索时才消耗 AI 额度；纯关键词命中不计数
+    if (user) {
+      const limited = await guardAiRequest(user.id);
+      if (limited) return limited;
+    }
     const embedding = await embedQuery(query, communityId);
     if (embedding) {
       const { data: vectorData, error: vectorError } = await admin.rpc("match_kb_entries", {

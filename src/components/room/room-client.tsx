@@ -26,6 +26,15 @@ import { heatFromBodies } from "@/lib/sentiment";
 /** 未读消息超过该阈值时，议见厅顶部出现「小议帮你划重点」胶囊 */
 const SUMMARY_THRESHOLD = 20;
 
+/** 雷区预警：本社区历史相似议题（含上次卡点） */
+interface RoomMemory {
+  issue_id: string;
+  title: string;
+  month_label: string;
+  blocked_point: string;
+  url: string;
+}
+
 /** 议题模板 → 议见分身关注领域：用于“小议主动提醒” */
 const TEMPLATE_CONCERN_DOMAIN: Record<string, string> = {
   resource_allocation: "车位与资源",
@@ -180,6 +189,25 @@ export function RoomClient({ issueId }: { issueId: string }) {
   const [kbQuery, setKbQuery] = useState("");
   const [kbLayer, setKbLayer] = useState("");
   const [kbResult, setKbResult] = useState<KbResponse | null>(null);
+  const [memories, setMemories] = useState<RoomMemory[]>([]);
+  const [memoryHidden, setMemoryHidden] = useState(false);
+
+  // 雷区预警：进厅时比对本社区已结案 / 已休会的议题，只在有相似雷区时提示
+  useEffect(() => {
+    if (!issueId) return;
+    let active = true;
+    void fetch(`/api/issues/memory?issue_id=${encodeURIComponent(issueId)}`, { cache: "no-store" })
+      .then(async (response) =>
+        response.ok ? ((await response.json()) as { memories?: RoomMemory[] }) : null
+      )
+      .then((payload) => {
+        if (active) setMemories(payload?.memories ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [issueId]);
 
   const [isHost, setIsHost] = useState(false);
   const [canManage, setCanManage] = useState(false);
@@ -1894,6 +1922,36 @@ export function RoomClient({ issueId }: { issueId: string }) {
         </div>
       </div>
 
+      {!memoryHidden && memories.length > 0 && (
+        <div
+          data-testid="room-memory-banner"
+          className="mt-4 rounded-2xl border border-sky-200 bg-sky-50/70 p-3.5"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1.5">
+              {memories.map((memory) => (
+                <p key={memory.issue_id} className="text-xs leading-5 text-sky-900">
+                  💡 注意：本小区曾在 {memory.month_label || "此前"} 讨论过类似问题
+                  {memory.blocked_point ? `，当时的卡点是【${memory.blocked_point}】` : ""}
+                  。建议在本次讨论中优先解决。
+                  <Link href={memory.url} className="ml-1 whitespace-nowrap underline underline-offset-2">
+                    看上次记录
+                  </Link>
+                </p>
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-label="收起历史记忆提示"
+              onClick={() => setMemoryHidden(true)}
+              className="shrink-0 text-xs text-sky-700/60"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="mt-4 flex snap-x snap-mandatory gap-1.5 overflow-x-auto pb-1 text-[11px]">
         {ISSUE_STAGES.map((stage) => {
           const current = issue?.current_stage === stage;
@@ -3184,6 +3242,15 @@ export function RoomClient({ issueId }: { issueId: string }) {
 
           {kbResult && !kbResult.insufficient_evidence && (
             <div className="mt-3 space-y-4">
+              {kbResult.policy_lead && (
+                <div
+                  data-testid="kb-local-policy-lead"
+                  className="rounded-2xl border border-orange-200 bg-orange-50/80 p-3"
+                >
+                  <p className="text-[11px] font-medium text-orange-800">土规矩优先 · 本小区规约排在最前</p>
+                  <p className="mt-1 text-xs leading-5 text-orange-900/90">{kbResult.policy_lead}</p>
+                </div>
+              )}
               <p className="text-[11px] text-black/40">
                 检索方式：{kbResult.retrieval === "vector" ? "向量相似度" : "关键词回退"} · 命中{" "}
                 {kbResult.results.length} 条

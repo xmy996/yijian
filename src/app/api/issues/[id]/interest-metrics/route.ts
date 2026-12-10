@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { chatJsonDetailed } from "@/lib/llm";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 import {
   computeGaps,
   extractInterestValues,
@@ -58,6 +59,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   if (!context.isMember && !context.isHost) {
     return NextResponse.json({ error: "NOT_ISSUE_MEMBER" }, { status: 403 });
   }
+  const limited = await guardAiRequest(context.userId);
+  if (limited) return limited;
 
   const admin = createAdminClient();
   const existing = await latestMetrics(admin, id);

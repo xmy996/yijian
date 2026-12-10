@@ -8,6 +8,7 @@ import { buildAbsenteeNote } from "@/lib/absentee";
 import { generateNpcVoice } from "@/lib/npc-voice";
 import { getIssueBudgets } from "@/lib/server/resource-store";
 import { estimateBundleBudget } from "@/lib/resource-pool";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 
 async function retrieveCaseEntries(
   admin: ReturnType<typeof createAdminClient>,
@@ -112,6 +113,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
       { status: 403 }
     );
   }
+  const limited = await guardAiRequest(context.userId);
+  if (limited) return limited;
   if (context.issue.current_stage !== "HYBRIDIZING") {
     return NextResponse.json(
       {

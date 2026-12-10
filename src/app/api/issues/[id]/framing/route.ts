@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { loadPublishedCards } from "@/lib/server/stage3-data";
 import { chatJsonDetailed } from "@/lib/llm";
+import { guardAiRequest } from "@/lib/server/ai-quota";
 import {
   buildFramingNodes,
   buildFramingSummary,
@@ -50,6 +51,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
       { status: 403 }
     );
   }
+  const limited = await guardAiRequest(context.userId);
+  if (limited) return limited;
   if (context.issue.current_stage !== "FRAMING") {
     return NextResponse.json(
       {
