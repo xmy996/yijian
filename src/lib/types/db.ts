@@ -39,7 +39,15 @@ export interface RoomMessage {
   id: string;
   issue_id: string;
   sender_id: string | null;
-  message_type: "text" | "voice" | "position_card" | "proposal_bundle" | "pause_report" | "consensus_card" | "system";
+  message_type:
+    | "text"
+    | "voice"
+    | "attachment"
+    | "position_card"
+    | "proposal_bundle"
+    | "pause_report"
+    | "consensus_card"
+    | "system";
   body: string | null;
   payload: Record<string, unknown>;
   round_number: number;

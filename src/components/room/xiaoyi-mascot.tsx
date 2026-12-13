@@ -1,7 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { playHostChime, vibrateHost } from "@/lib/host-chime";
+
+/** 第四十四阶段：悬浮球拖拽位置（只记边与纵向位置，换屏也不跑偏） */
+const MASCOT_POS_KEY = "yijian.mascot-pos";
+const MASCOT_WIDTH = 78;
+const MASCOT_HEIGHT = 96;
 
 export type MascotState = "idle" | "listening" | "thinking" | "speaking";
 
@@ -112,18 +117,41 @@ export function XiaoyiMascot({
   speechKey,
   keyboardOffset = 0,
   onOpenCompanion,
+  onOpenPanel,
+  edgeOffset = 0,
   mood = "calm",
+  dot = false,
+  onActivate,
 }: {
   state: MascotState;
   speech?: string;
   speechKey?: string;
   keyboardOffset?: number;
   onOpenCompanion?: () => void;
+  /** 桌面端：点击悬浮球时展开右栏的小议工具面板 */
+  onOpenPanel?: () => void;
+  /** 桌面端：右栏展开时把悬浮球向左让开，避免糊住面板 */
+  edgeOffset?: number;
   mood?: MascotMood;
+  /** 小议有新工具 / 建议时，悬浮球上方亮起红点 */
+  dot?: boolean;
+  /** 用户与悬浮球交互（点开气泡 / 展开面板）后调用，用于熄灭红点 */
+  onActivate?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [lite, setLite] = useState(false);
+  // 拖拽后的位置（left/top 像素）；null 表示用默认的右下角吸附
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    originLeft: number;
+    originTop: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
   const meta = STATE_META[state];
   const speakingVisible = state === "speaking" && dismissedKey !== speechKey;
   const showBubble = expanded || speakingVisible;
@@ -135,6 +163,29 @@ export function XiaoyiMascot({
     apply();
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
+  }, []);
+
+  // 还原上次拖拽的位置，并保证不越出视口
+  useEffect(() => {
+    const clamp = (left: number, top: number) => ({
+      left: Math.min(Math.max(left, 8), Math.max(8, window.innerWidth - MASCOT_WIDTH - 8)),
+      top: Math.min(Math.max(top, 8), Math.max(8, window.innerHeight - MASCOT_HEIGHT - 8)),
+    });
+    try {
+      const raw = window.localStorage.getItem(MASCOT_POS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { side?: string; top?: number };
+        if ((parsed.side === "left" || parsed.side === "right") && typeof parsed.top === "number") {
+          const left = parsed.side === "left" ? 12 : window.innerWidth - MASCOT_WIDTH - 12;
+          setPos(clamp(left, parsed.top));
+        }
+      }
+    } catch {
+      // 忽略存储不可用
+    }
+    const onResize = () => setPos((current) => (current ? clamp(current.left, current.top) : current));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, []);
 
   // 小议发言：展开气泡 + 提示音 / 震动；7 秒后自动收起
@@ -153,80 +204,154 @@ export function XiaoyiMascot({
     if (state === "speaking") setDismissedKey(speechKey ?? null);
   }
 
+  function handlePointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      originLeft: rect.left,
+      originTop: rect.top,
+      moved: false,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    drag.moved = true;
+    setDragging(true);
+    setPos({
+      left: Math.min(Math.max(drag.originLeft + dx, 8), Math.max(8, window.innerWidth - MASCOT_WIDTH - 8)),
+      top: Math.min(Math.max(drag.originTop + dy, 8), Math.max(8, window.innerHeight - MASCOT_HEIGHT - 8)),
+    });
+  }
+
+  function handlePointerUp() {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    setDragging(false);
+    if (!drag?.moved) return;
+    suppressClickRef.current = true;
+    setPos((current) => {
+      if (!current) return current;
+      // 松手吸附到最近的一侧屏幕边缘
+      const nearLeft = current.left + MASCOT_WIDTH / 2 < window.innerWidth / 2;
+      const left = nearLeft ? 12 : window.innerWidth - MASCOT_WIDTH - 12;
+      const top = Math.min(Math.max(current.top, 8), Math.max(8, window.innerHeight - MASCOT_HEIGHT - 8));
+      try {
+        window.localStorage.setItem(MASCOT_POS_KEY, JSON.stringify({ side: nearLeft ? "left" : "right", top }));
+      } catch {
+        // 忽略存储失败
+      }
+      return { left, top };
+    });
+  }
+
+  function handleClick() {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    onActivate?.();
+    if (onOpenPanel && window.matchMedia("(min-width: 1024px)").matches) {
+      onOpenPanel();
+      return;
+    }
+    if (expanded) closeBubble();
+    else setExpanded(true);
+  }
+
   return (
     <div
       data-testid="xiaoyi-mascot"
       data-state={state}
       data-mood={mood}
-      className={`fixed bottom-44 right-3 z-40 sm:right-6 ${lite ? "yj-mascot-lite" : ""}`}
-      style={{
-        bottom: keyboardOffset > 0 ? keyboardOffset + 96 : undefined,
-      }}
+      className={`fixed z-40 ${pos ? "" : "bottom-44 right-3 sm:right-6"} ${lite ? "yj-mascot-lite" : ""} ${
+        dragging ? "" : "transition-all duration-200"
+      }`}
+      style={
+        pos
+          ? { left: pos.left, top: pos.top }
+          : {
+              bottom: keyboardOffset > 0 ? keyboardOffset + 96 : undefined,
+              right: edgeOffset > 0 ? edgeOffset : undefined,
+            }
+      }
     >
       {showBubble && (
-        <div className="yj-mascot-pop yj-bubble-in absolute bottom-full right-0 mb-2 w-[min(82vw,310px)] rounded-2xl border border-teal-200 bg-white/95 p-3 shadow-xl backdrop-blur sm:bottom-auto sm:right-full sm:top-0 sm:mb-0 sm:mr-3">
+        <div className="yj-mascot-pop yj-bubble-in absolute bottom-full right-0 mb-2 w-[min(82vw,310px)] rounded-2xl bg-white p-3 shadow-[0_10px_30px_-12px_rgba(0,0,0,0.25)] sm:bottom-auto sm:right-full sm:top-0 sm:mb-0 sm:mr-4">
           <div className="flex items-start gap-2">
-            <XiaoyiFace size={30} />
+            <XiaoyiFace size={28} />
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-teal-800">小议 · AI 主持</p>
-              <p className="mt-0.5 text-sm leading-5 text-stone-700">
+              <p className="text-[11px] font-semibold text-gray-800">小议</p>
+              <p className="mt-0.5 text-sm leading-5 text-gray-600">
                 {state === "speaking" && speech ? speech : meta.detail}
               </p>
-              {state === "speaking" && speech && (
-                <p className="mt-1 text-[11px] text-black/45">这条提醒已同步到议见厅。</p>
-              )}
               {onOpenCompanion && (
                 <button
                   type="button"
                   onClick={onOpenCompanion}
-                  className="mt-2 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] text-orange-900"
+                  className="mt-2 rounded-full bg-gray-100 px-2.5 py-1 text-[11px] text-gray-700"
                 >
-                  拿不准？找我的议小伴私下聊聊 →
+                  私聊议小伴
                 </button>
               )}
-              <p className="mt-1.5 text-[10px] leading-4 text-black/35">
-                小议只整理、查依据，不替你表态，也不替你发送。
-              </p>
             </div>
             <button
               type="button"
               onClick={closeBubble}
               aria-label="收起小议"
-              className="shrink-0 rounded-full px-1 text-sm text-black/35 hover:text-black/70"
+              className="shrink-0 rounded-full px-1 text-sm text-gray-300 hover:text-gray-500"
             >
               ×
             </button>
           </div>
-          {/* 气泡箭头：手机在上方，桌面在右侧指向小议，绝不压住脸 */}
-          <span className="absolute -bottom-1.5 right-8 h-3 w-3 rotate-45 border-b border-r border-teal-200 bg-white sm:hidden" />
-          <span className="absolute -right-1.5 top-7 hidden h-3 w-3 rotate-45 border-r border-t border-teal-200 bg-white sm:block" />
         </div>
       )}
 
       <button
         type="button"
-        onClick={() => {
-          if (expanded) closeBubble();
-          else setExpanded(true);
-        }}
+        onClick={handleClick}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        style={{ touchAction: "none" }}
         aria-label={showBubble ? "收起小议" : `展开小议（${meta.label}）`}
         aria-expanded={showBubble}
-        className="relative flex h-[88px] w-[78px] items-end justify-center rounded-3xl border border-orange-200 bg-gradient-to-b from-[#fff7ed] to-white/95 pt-1 shadow-[0_16px_30px_-18px_rgba(120,70,20,0.6)] transition hover:-translate-y-0.5 hover:shadow-xl"
+        className={`relative flex h-[88px] w-[78px] items-end justify-center rounded-3xl bg-gradient-to-b from-[#fff7ed] to-white pt-1 shadow-[0_14px_28px_-18px_rgba(120,70,20,0.45)] transition hover:-translate-y-0.5 hover:shadow-lg ${
+          dragging ? "cursor-grabbing shadow-xl" : ""
+        }`}
       >
-        <span className="absolute -top-1 right-1 flex items-center gap-1 rounded-full border border-teal-200 bg-white px-1.5 py-0.5 text-[10px] text-teal-800 shadow-sm">
+        {!showBubble && (
+          <span className="absolute bottom-full left-1/2 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded-full bg-white px-2 py-0.5 text-[10px] text-gray-500 shadow-sm sm:block">
+            <span
+              className={`mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle ${
+                state === "thinking"
+                  ? "animate-pulse bg-amber-500"
+                  : state === "speaking"
+                    ? "animate-pulse bg-rose-500"
+                    : state === "listening"
+                      ? "bg-teal-500"
+                      : "bg-gray-300"
+              }`}
+            />
+            {meta.label}
+          </span>
+        )}
+        {dot && (
           <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              state === "thinking"
-                ? "animate-pulse bg-amber-500"
-                : state === "speaking"
-                  ? "animate-pulse bg-rose-500"
-                  : state === "listening"
-                    ? "bg-teal-500"
-                    : "bg-stone-300"
-            }`}
-          />
-          {meta.label}
-        </span>
+            className="yj-dot pointer-events-none absolute -top-1 right-1.5 z-10 flex h-2.5 w-2.5 items-center justify-center"
+            aria-hidden="true"
+          >
+            <span className="yj-dot-ring absolute inset-0 rounded-full bg-rose-500" />
+            <span className="relative h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
+          </span>
+        )}
         <MascotBody state={state} mood={mood} />
       </button>
     </div>

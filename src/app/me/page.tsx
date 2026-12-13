@@ -19,7 +19,7 @@ import { BUILDING_OPTIONS } from "@/lib/grid";
 import { isManagementRole, roleLabel } from "@/lib/roles";
 import type { TaskEvidence } from "@/lib/types/db";
 
-const ROOM_HREF = "/#issues";
+const ROOM_HREF = "/issues";
 
 interface ArchiveItem {
   id: string;

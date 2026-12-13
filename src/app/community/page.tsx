@@ -72,6 +72,25 @@ interface StoryPayload {
   memories: Array<{ issue_id: string; issue_title: string; title: string; poem: string; closing: string }>;
 }
 
+interface CommunityPost {
+  id: string;
+  kind: "announcement" | "mutual_aid";
+  title: string | null;
+  body: string;
+  image_url: string | null;
+  author_name: string;
+  author_role: string | null;
+  created_at: string;
+}
+
+interface FeedPayload {
+  community_name: string;
+  logged_in: boolean;
+  can_publish_announcement: boolean;
+  posts: CommunityPost[];
+  setup_required?: boolean;
+}
+
 const STAGE_LABEL: Record<string, string> = {
   DRAFT: "待发起",
   FRAMING: "梳理分歧",
@@ -102,6 +121,173 @@ export default function CommunityPage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedHeroId, setSelectedHeroId] = useState<string | null>(null);
   const selectedHero = story?.heroes.find((hero) => hero.id === selectedHeroId) ?? null;
+
+  // 第四十三阶段：社区公告 / 邻居互助
+  const [feed, setFeed] = useState<FeedPayload | null>(null);
+  const [feedLoading, setFeedLoading] = useState(true);
+  const [composeKind, setComposeKind] = useState<"announcement" | "mutual_aid" | null>(null);
+  const [composeTitle, setComposeTitle] = useState("");
+  const [composeBody, setComposeBody] = useState("");
+  const [composeImage, setComposeImage] = useState<File | null>(null);
+  const [composeBusy, setComposeBusy] = useState(false);
+  const [composeNotice, setComposeNotice] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/community/posts", { cache: "no-store" })
+      .then(async (response) => (response.ok ? ((await response.json()) as FeedPayload) : null))
+      .then((payload) => {
+        if (active && payload) setFeed(payload);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setFeedLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function publishPost() {
+    if (!composeKind || composeBusy) return;
+    if (!composeBody.trim()) {
+      setComposeNotice("先写一句话吧");
+      return;
+    }
+    setComposeBusy(true);
+    setComposeNotice(null);
+    try {
+      const form = new FormData();
+      form.append("kind", composeKind);
+      form.append("title", composeTitle);
+      form.append("body", composeBody);
+      if (composeImage) form.append("image", composeImage);
+      const response = await fetch("/api/community/posts", { method: "POST", body: form });
+      const payload = (await response.json()) as { post?: CommunityPost; message?: string };
+      if (!response.ok || !payload.post) {
+        setComposeNotice(payload.message ?? "发布失败，请稍后再试");
+        return;
+      }
+      const created = payload.post;
+      setFeed((prev) => (prev ? { ...prev, posts: [created, ...prev.posts] } : prev));
+      setComposeKind(null);
+      setComposeTitle("");
+      setComposeBody("");
+      setComposeImage(null);
+      setComposeNotice(null);
+    } catch {
+      setComposeNotice("网络异常，稍后再试");
+    } finally {
+      setComposeBusy(false);
+    }
+  }
+
+  function renderCompose(kind: "announcement" | "mutual_aid") {
+    return (
+      <div className="mt-3 rounded-2xl bg-white/95 p-4 shadow-sm">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-stone-600">
+            {kind === "announcement" ? "发布一条社区公告" : "发起一次邻居互助"}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setComposeKind(null);
+              setComposeNotice(null);
+            }}
+            className="text-xs text-stone-400"
+          >
+            取消
+          </button>
+        </div>
+        <input
+          value={composeTitle}
+          onChange={(event) => setComposeTitle(event.target.value)}
+          maxLength={40}
+          placeholder={kind === "announcement" ? "标题（选填，如：本周六停水通知）" : "标题（选填，如：周末楼下羽毛球局）"}
+          className="mt-2 w-full rounded-xl bg-gray-50 px-3 py-2 text-sm outline-none placeholder:text-gray-400"
+        />
+        <textarea
+          value={composeBody}
+          onChange={(event) => setComposeBody(event.target.value)}
+          rows={3}
+          maxLength={300}
+          placeholder={
+            kind === "announcement"
+              ? "例如：本周六 9:00—15:00 清洗水箱，请提前储水。"
+              : "例如：谁家有多余的退烧药？孩子半夜发烧，先谢过邻居。"
+          }
+          className="mt-2 w-full rounded-xl bg-gray-50 px-3 py-2 text-sm outline-none placeholder:text-gray-400"
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <label className="cursor-pointer rounded-full bg-gray-50 px-3 py-1.5 text-xs text-stone-600">
+            {composeImage ? `已选：${composeImage.name}` : "配一张图（选填）"}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="hidden"
+              onChange={(event) => setComposeImage(event.target.files?.[0] ?? null)}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => void publishPost()}
+            disabled={composeBusy}
+            className="ml-auto rounded-full bg-[#FF7A45] px-4 py-1.5 text-xs font-medium text-white transition hover:-translate-y-0.5 hover:bg-[#ff8a5c] disabled:opacity-50"
+          >
+            {composeBusy ? "发布中…" : "发布"}
+          </button>
+        </div>
+        {composeNotice && <p className="mt-2 text-xs text-amber-700">{composeNotice}</p>}
+      </div>
+    );
+  }
+
+  function renderPosts(kind: "announcement" | "mutual_aid") {
+    const posts = (feed?.posts ?? []).filter((post) => post.kind === kind);
+    if (feedLoading) {
+      return (
+        <div className="mt-3 space-y-2">
+          <Skeleton className="h-16 w-full rounded-2xl" />
+          <Skeleton className="h-16 w-full rounded-2xl" />
+        </div>
+      );
+    }
+    if (posts.length === 0) {
+      return (
+        <p className="mt-3 rounded-2xl border border-dashed border-stone-200 bg-white/60 p-4 text-sm leading-6 text-stone-500">
+          {kind === "announcement"
+            ? "还没有新公告。居委会停水、修剪绿化、发放物资，都可以贴在这里。"
+            : "还没有邻居开口。问一句谁家有退烧药，或者约一场楼下羽毛球，都算。"}
+        </p>
+      );
+    }
+    return (
+      <ul className="mt-3 space-y-2">
+        {posts.slice(0, 5).map((post) => (
+          <li key={post.id} className="rounded-2xl bg-white/95 p-4 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-400">
+              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-stone-600">{post.author_name}</span>
+              <span>{new Date(post.created_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+            </div>
+            {post.title && <p className="mt-2 text-sm font-semibold text-stone-800">{post.title}</p>}
+            <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-stone-700">{post.body}</p>
+            {post.image_url && (
+              <button
+                type="button"
+                onClick={() => setViewer({ url: post.image_url as string, name: post.title ?? "社区图片" })}
+                className="mt-2 block overflow-hidden rounded-xl bg-stone-100"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={post.image_url} alt={post.title ?? "社区配图"} className="max-h-48 w-auto object-cover" />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   useEffect(() => {
     let active = true;
@@ -134,6 +320,56 @@ export default function CommunityPage() {
           <p className="mt-2 max-w-xl text-sm leading-6 text-stone-600">
             这里记着我们一起解决过的事，也记着那些愿意多说一句、多让一步的邻居。
           </p>
+        </section>
+
+        <section className="no-print mt-5 grid gap-4 lg:grid-cols-2" data-testid="community-feed">
+          {feed?.setup_required && (
+            <p className="rounded-2xl bg-amber-50 p-3 text-xs leading-5 text-amber-800 lg:col-span-2">
+              社区动态数据表还没初始化：请先在 Supabase SQL Editor 执行
+              supabase/migrations/0010_rich_media.sql，公告与邻居互助就会显示在这里。
+            </p>
+          )}
+          <div className="rounded-3xl bg-white/70 p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold">社区公告</h2>
+                <p className="mt-0.5 text-xs text-stone-500">停水、施工、绿化修剪，居委会一句话说清楚。</p>
+              </div>
+              {feed?.can_publish_announcement && (
+                <button
+                  type="button"
+                  data-testid="compose-announcement"
+                  onClick={() => setComposeKind(composeKind === "announcement" ? null : "announcement")}
+                  className="shrink-0 rounded-full bg-[#0D9488] px-3 py-1.5 text-xs font-medium text-white transition hover:-translate-y-0.5 hover:bg-teal-700"
+                >
+                  + 发公告
+                </button>
+              )}
+            </div>
+            {composeKind === "announcement" && renderCompose("announcement")}
+            {renderPosts("announcement")}
+          </div>
+
+          <div className="rounded-3xl bg-white/70 p-5 shadow-sm" id="mutual-aid">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold">邻居互助</h2>
+                <p className="mt-0.5 text-xs text-stone-500">借一盒药、约一场球，从“吵架”回到“生活”。</p>
+              </div>
+              {feed?.logged_in && (
+                <button
+                  type="button"
+                  data-testid="compose-mutual-aid"
+                  onClick={() => setComposeKind(composeKind === "mutual_aid" ? null : "mutual_aid")}
+                  className="shrink-0 rounded-full bg-[#FF7A45] px-3 py-1.5 text-xs font-medium text-white transition hover:-translate-y-0.5 hover:bg-[#ff8a5c]"
+                >
+                  + 求帮忙
+                </button>
+              )}
+            </div>
+            {composeKind === "mutual_aid" && renderCompose("mutual_aid")}
+            {renderPosts("mutual_aid")}
+          </div>
         </section>
 
         {loading && (
@@ -410,6 +646,32 @@ export default function CommunityPage() {
           </>
         )}
       </main>
+
+      {viewer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`查看图片：${viewer.name}`}
+          className="no-print fixed inset-0 z-[80] flex items-center justify-center bg-black/90 p-4"
+          onClick={() => setViewer(null)}
+        >
+          <button
+            type="button"
+            aria-label="关闭图片"
+            onClick={() => setViewer(null)}
+            className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-2xl text-white"
+          >
+            ×
+          </button>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={viewer.url}
+            alt={viewer.name}
+            className="max-h-full max-w-full rounded-xl object-contain"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      )}
 
       {selectedHero && (
         <div className="no-print fixed inset-0 z-[70] flex items-end justify-center bg-stone-950/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" onClick={() => setSelectedHeroId(null)}>

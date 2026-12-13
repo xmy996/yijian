@@ -29,18 +29,12 @@ interface SessionPayload {
   logged_in: boolean;
   user?: SessionUser;
 }
-interface IssueItem {
-  id: string;
-  archived?: boolean;
-  current_stage?: string;
-}
 
 export function MobileTabBar() {
   const pathname = usePathname();
   const keyboardOffset = useKeyboardOffset();
   const [loggedIn, setLoggedIn] = useState(false);
   const [management, setManagement] = useState(false);
-  const [roomHref, setRoomHref] = useState("/#issues");
   const [mounted, setMounted] = useState(false);
 
   // 首次挂载后再读取窗口尺寸，避免 SSR 与客户端不一致
@@ -53,26 +47,16 @@ export function MobileTabBar() {
     return () => document.body.classList.remove("yj-keyboard-open");
   }, [keyboardOffset]);
 
-  // 拉取登录态、角色与「当前正在参与」的议题，决定 Tab 高亮与议见厅跳转目标
+  // 拉取登录态与角色，决定 Tab 与治理台入口
   useEffect(() => {
     let active = true;
     void fetch("/api/session", { cache: "no-store" })
       .then(async (response) => (response.ok ? ((await response.json()) as SessionPayload) : null))
-      .then(async (session) => {
+      .then((session) => {
         if (!active) return;
         if (session?.logged_in && session.user) {
           setLoggedIn(true);
           setManagement(MANAGEMENT_ROLES.has(session.user.role));
-          try {
-            const response = await fetch("/api/issues", { cache: "no-store" });
-            if (!response.ok) return;
-            const payload = (await response.json()) as { issues?: IssueItem[] };
-            const issues = payload.issues ?? [];
-            const ongoing = issues.find((issue) => !issue.archived);
-            if (ongoing) setRoomHref(`/issue/${ongoing.id}/room`);
-          } catch {
-            // 拉取失败时回退到首页议题列表
-          }
         } else {
           setLoggedIn(false);
           setManagement(false);
@@ -97,16 +81,24 @@ export function MobileTabBar() {
 
   const keyboardOpen = keyboardOffset > 0;
   const inRoom = pathname.startsWith("/issue/");
+  // 议见厅（广场/议事厅）内不显示治理台悬浮入口，避免压住卡片按钮与发送键
+  const hideManagementFab = inRoom || pathname === "/issues";
   const tabs = [
     { key: "home", href: "/", label: "首页", icon: HomeIcon, active: pathname === "/" },
-    { key: "room", href: roomHref, label: "议见厅", icon: RoomIcon, active: inRoom },
+    {
+      key: "room",
+      href: "/issues",
+      label: "议见厅",
+      icon: RoomIcon,
+      active: pathname === "/issues" || inRoom,
+    },
     { key: "community", href: "/community", label: "社区", icon: CommunityIcon, active: pathname === "/community" },
     { key: "me", href: loggedIn ? "/me" : "/login", label: "我的", icon: MeIcon, active: pathname === "/me" },
   ];
 
   return (
     <>
-      {management && (
+      {management && !hideManagementFab && (
         <Link
           href="/console/admin"
           aria-label="进入治理台"

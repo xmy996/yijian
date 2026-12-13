@@ -23,6 +23,10 @@ select {
   scroll-margin-bottom: 9rem;
 }
 
+.room-composer {
+  bottom: 0;
+}
+
 @media (max-width: 640px) {
   .room-composer {
     scroll-margin-bottom: 1rem;
@@ -345,6 +349,26 @@ html.senior-mode .speak-button {
   transform-origin: center;
 }
 
+/* ---------- 第四十五阶段：小议新消息红点脉冲 ---------- */
+@keyframes yj-dot-pulse {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.yj-dot-ring {
+  animation: yj-dot-pulse 1.6s ease-out infinite;
+}
+
 /* ---------- 第三十七阶段：小议微表情 / 2.5D 动效 ---------- */
 @keyframes yj-eye-blink {
   0%,
@@ -447,6 +471,157 @@ html.senior-mode .speak-button {
 
 .yj-drawer-up {
   animation: yj-drawer-up 0.24s ease-out;
+}
+
+/* 第三十九阶段：沉浸式对话流的卡片与浮层动效 */
+@keyframes yj-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.yj-card-in {
+  animation: yj-card-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes yj-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.yj-sheet-in {
+  animation: yj-sheet-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes yj-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.yj-fade-in {
+  animation: yj-fade-in 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yj-card-in,
+  .yj-sheet-in,
+  .yj-fade-in,
+  .yj-dot-ring,
+  .yj-modal-card,
+  .yj-modal-backdrop {
+    animation: none;
+  }
+}
+
+/* 第四十七阶段：标准模态弹窗（黑遮罩 + 居中放大浮现） */
+@keyframes yj-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes yj-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.yj-modal-card {
+  animation: yj-modal-in 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.yj-modal-backdrop {
+  animation: yj-backdrop-in 0.18s ease-out;
+}
+
+/* 第四十二阶段：聊天画布——极浅暖灰 + 若隐若现的网格，让宽屏留白有质感 */
+.yj-chat-canvas {
+  background-color: #f7f8fa;
+  background-image:
+    linear-gradient(rgba(15, 23, 42, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* 第四十三阶段：会议室大屏投影模式——放大字号、强化发言人、卡片高亮进场 */
+.yj-projector {
+  font-size: 1.25rem;
+}
+
+.yj-projector .yj-msg-text {
+  font-size: 1.3rem;
+  line-height: 1.9;
+}
+
+.yj-projector .yj-msg-meta {
+  font-size: 0.9rem;
+  color: rgba(15, 23, 42, 0.55);
+}
+
+.yj-projector .yj-msg-name {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: 0.01em;
+}
+
+.yj-projector .yj-msg-bubble {
+  max-width: 88%;
+  box-shadow: 0 16px 44px -28px rgba(15, 23, 42, 0.5);
+}
+
+.yj-projector .yj-projector-card {
+  animation: yj-projector-spotlight 0.62s cubic-bezier(0.22, 1, 0.36, 1);
+  border-radius: 1.35rem;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow:
+    0 0 0 3px rgba(255, 122, 69, 0.34),
+    0 30px 70px -36px rgba(255, 122, 69, 0.65);
+  padding: 1rem 1.15rem;
+}
+
+@keyframes yj-projector-spotlight {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yj-projector .yj-projector-card {
+    animation: none;
+  }
 }
 
 /* 手机端：降低动画强度（减少持续浮动、拉长节奏），但保留状态图标与文字反馈 */

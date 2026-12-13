@@ -1,7 +1,7 @@
 import type { IssueStage } from "@/lib/stage-machine";
 import type { UserRole } from "@/lib/types/db";
 
-export type SendableMessageType = "text" | "system";
+export type SendableMessageType = "text" | "system" | "attachment";
 
 export interface MessagePolicyInput {
   messageType: string;
@@ -28,12 +28,12 @@ export function checkMessagePolicy(input: MessagePolicyInput): PolicyResult {
     return { ok: false, code: "NOT_ISSUE_MEMBER", status: 403, message: "你不是该议题成员，无法在议见厅发言" };
   }
 
-  if (messageType !== "text" && messageType !== "system") {
+  if (messageType !== "text" && messageType !== "system" && messageType !== "attachment") {
     return {
       ok: false,
       code: "UNSUPPORTED_MESSAGE_TYPE",
       status: 400,
-      message: "本阶段消息流仅支持 text 与 system 两种消息",
+      message: "本阶段消息流仅支持 text、system 与 attachment 三种消息",
     };
   }
 

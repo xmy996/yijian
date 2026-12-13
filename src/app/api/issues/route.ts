@@ -18,6 +18,7 @@ import {
 import { getIssueScopeMap, getUserBuilding, setIssueScope } from "@/lib/server/grid-store";
 import { getCaseTemplate } from "@/lib/case-templates";
 import { getUserLocationAddress } from "@/lib/server/location-store";
+import { attachmentFromPayload } from "@/lib/attachments";
 
 export async function GET() {
   const supabase = await createClient();
@@ -52,12 +53,19 @@ export async function GET() {
     });
   }
 
-  const [issuesResult, membersResult, bundlesResult] = await Promise.all([
+  const [issuesResult, membersResult, bundlesResult, messagesResult] = await Promise.all([
     admin.from("issues").select("*").in("id", issueIds).order("updated_at", { ascending: false }),
     admin.from("issue_members").select("issue_id").in("issue_id", issueIds),
     admin.from("proposal_bundles").select("issue_id").in("issue_id", issueIds),
+    // 议题广场卡片：支持 / 反对比例、发言数、附件数都从消息流汇总
+    admin
+      .from("room_messages")
+      .select("issue_id, message_type, payload")
+      .in("issue_id", issueIds)
+      .limit(5000),
   ]);
-  const error = issuesResult.error ?? membersResult.error ?? bundlesResult.error;
+  const error =
+    issuesResult.error ?? membersResult.error ?? bundlesResult.error ?? messagesResult.error;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   // 多社区隔离：只返回当前用户所属社区的议题
@@ -75,6 +83,20 @@ export async function GET() {
       const scopeRecord = scopeMap.get(issue.id as string);
       const scope: IssueScope = scopeRecord?.scope ?? "community";
       const buildings = scopeRecord?.buildings ?? [];
+      // 支持 / 反对 / 弃权（只统计快速表态）+ 发言数 + 附件数
+      const stanceTally = { support: 0, oppose: 0, abstain: 0 };
+      let messageCount = 0;
+      let attachmentCount = 0;
+      for (const row of messagesResult.data ?? []) {
+        if (row.issue_id !== issue.id) continue;
+        messageCount += 1;
+        const payload = row.payload as Record<string, unknown> | null;
+        if (attachmentFromPayload(payload)) attachmentCount += 1;
+        if (row.message_type !== "position_card" || payload?.quick_stance !== true) continue;
+        if (payload.stance === "support") stanceTally.support += 1;
+        else if (payload.stance === "oppose") stanceTally.oppose += 1;
+        else if (payload.stance === "abstain") stanceTally.abstain += 1;
+      }
       const pendingActionBase: Record<IssueStage, string> = {
         DRAFT: "待发起人确认议题塑形",
         FRAMING: "待补充事实与分歧",
@@ -102,6 +124,11 @@ export async function GET() {
         community_id: resolveIssueCommunity(issue.id as string, issueCommunityMap),
         scope,
         buildings,
+        stance_support: stanceTally.support,
+        stance_oppose: stanceTally.oppose,
+        stance_abstain: stanceTally.abstain,
+        message_count: messageCount,
+        attachment_count: attachmentCount,
       };
     })
     .filter((issue) => issue.community_id === communityId)

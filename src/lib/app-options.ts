@@ -91,6 +91,13 @@ export interface IssueListItem {
   closure_type?: string | null;
   scope?: "community" | "building";
   buildings?: string[];
+  /** 快速表态分布（议题广场卡片的支持 / 反对比例） */
+  stance_support?: number;
+  stance_oppose?: number;
+  stance_abstain?: number;
+  /** 议题热度：消息数 / 附件数 */
+  message_count?: number;
+  attachment_count?: number;
 }
 
 /** 治理台知识库审核条目：与 /api/admin/overview 返回对齐 */

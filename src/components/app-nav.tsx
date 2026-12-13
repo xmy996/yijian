@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BrandLogo } from "@/components/brand-logo";
 import { NotificationBell } from "@/components/notification-bell";
@@ -60,6 +61,7 @@ function todayKey(): string {
  * 治理台等不在居民 Tab 体系内的页面传 mobileHidden={false} 保留顶部栏，避免手机上失去出口。
  */
 export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
+  const pathname = usePathname();
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [locationOpen, setLocationOpen] = useState(false);
@@ -122,7 +124,7 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
 
   const residentLinks = [
     { href: "/", label: "首页" },
-    { href: "/#issues", label: "议见厅" },
+    { href: "/issues", label: "议见厅" },
     { href: "/community", label: "社区动态" },
     { href: "/kb", label: "智库" },
     { href: "/me", label: "我的" },
@@ -130,12 +132,19 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
 
   const guestLinks = [
     { href: "/", label: "首页" },
-    { href: "/login?redirectTo=/%23issues", label: "议见厅" },
+    { href: "/login?redirectTo=%2Fissues", label: "议见厅" },
     { href: "/community", label: "社区动态" },
     { href: "/kb", label: "智库" },
   ];
 
   const links = loggedIn ? residentLinks : guestLinks;
+
+  /** 首页只在精确匹配时高亮；议见厅包含 /issues 与 /issue/* 议事厅 */
+  function isActive(href: string): boolean {
+    if (href === "/") return pathname === "/";
+    if (href === "/issues") return pathname === "/issues" || pathname.startsWith("/issue/");
+    return pathname === href || pathname.startsWith(`${href}/`);
+  }
 
   return (
     <>
@@ -144,7 +153,7 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
           mobileHidden ? "hidden md:block" : ""
         }`}
       >
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
+      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
         <BrandLogo />
         <div className="ml-auto flex items-center gap-2 sm:order-3">
           {loggedIn && user ? (
@@ -153,7 +162,7 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
                 <Link
                   href="/console/admin"
                   data-testid="nav-management-entry"
-                  className="rounded-full bg-orange-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-orange-700"
+                  className="rounded-full bg-[#FF7A45] px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#ff8a5c]"
                 >
                   工作台 · 管理端
                 </Link>
@@ -166,7 +175,7 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
               <Link
                 href="/login"
                 data-testid="nav-login-entry"
-                className="rounded-full bg-orange-600 px-4 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-orange-700"
+                className="rounded-full bg-[#FF7A45] px-4 py-1.5 text-xs font-medium text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#ff8a5c]"
               >
                 登录 / 注册
               </Link>
@@ -175,15 +184,21 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
         </div>
         <nav className="order-3 w-full sm:order-2 sm:ml-auto sm:w-auto">
           <div className="flex flex-wrap items-center gap-0.5 text-sm">
-            {links.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                className="rounded-full px-3 py-1.5 text-stone-600 transition hover:bg-orange-50 hover:text-orange-700"
-              >
-                {link.label}
-              </Link>
-            ))}
+            {links.map((link) => {
+              const active = isActive(link.href);
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={`rounded-full px-3 py-1.5 transition ${
+                    active ? "bg-orange-50 font-medium text-orange-700" : "text-stone-600 hover:bg-orange-50 hover:text-orange-700"
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              );
+            })}
           </div>
         </nav>
       </div>

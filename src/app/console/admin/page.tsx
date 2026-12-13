@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
 import { CommunityTimeline } from "@/components/console/community-timeline";
@@ -17,6 +17,11 @@ import {
   type EffectivenessData,
 } from "@/lib/effectiveness";
 import { HEAT_META } from "@/lib/sentiment";
+import {
+  TIME_SLOT_LABELS,
+  WEEKDAY_LABELS,
+  type CockpitData,
+} from "@/lib/cockpit";
 import { isManagementRole } from "@/lib/roles";
 import { SystemSettingsPanel } from "@/components/console/system-settings-panel";
 
@@ -57,9 +62,11 @@ interface HealthItem {
 }
 
 export default function AdminConsolePage() {
-  const [tab, setTab] = useState<"issues" | "kb" | "community" | "settings" | "effectiveness" | "health" | "alerts" | "export">(
-    "issues"
-  );
+  const [tab, setTab] = useState<
+    "cockpit" | "issues" | "kb" | "community" | "settings" | "effectiveness" | "health" | "alerts" | "export"
+  >("cockpit");
+  const [cockpit, setCockpit] = useState<CockpitData | null>(null);
+  const [cockpitLoading, setCockpitLoading] = useState(true);
   const [access, setAccess] = useState<"checking" | "ok" | "denied">("checking");
   const [communityNameState, setCommunityNameState] = useState("");
   const [usingPlatformAi, setUsingPlatformAi] = useState(false);
@@ -430,6 +437,26 @@ export default function AdminConsolePage() {
       })
       .finally(() => {
         if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  // 第四十三阶段：社区健康驾驶舱（话题词频 / 情绪热力图 / 化解漏斗）
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/admin/cockpit", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        return (await response.json()) as CockpitData;
+      })
+      .then((payload) => {
+        if (active && payload) setCockpit(payload);
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (active) setCockpitLoading(false);
       });
     return () => {
       active = false;
@@ -915,6 +942,18 @@ export default function AdminConsolePage() {
         <div className="-mx-4 mt-6 flex gap-2 overflow-x-auto border-b border-orange-100 px-4 text-sm [&>button]:shrink-0 [&>button]:whitespace-nowrap sm:mx-0 sm:px-0">
           <button
             type="button"
+            data-testid="tab-cockpit"
+            onClick={() => setTab("cockpit")}
+            className={
+              tab === "cockpit"
+                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
+                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
+            }
+          >
+            社区健康驾驶舱
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("issues")}
             className={
               tab === "issues"
@@ -1211,6 +1250,174 @@ export default function AdminConsolePage() {
             <p className="mt-3 text-xs leading-5 text-stone-400">
               催办会以“小议”身份发一条温和提醒，并在所有参与者的通知中心生成未读消息；同一议题 6 小时内只能催办一次。
             </p>
+          </section>
+        )}
+
+        {tab === "cockpit" && (
+          <section className="mt-4 space-y-4" data-testid="health-cockpit">
+            <div className="rounded-3xl bg-gradient-to-br from-[#123f3b] via-[#155e56] to-[#0D9488] p-6 text-white shadow-sm">
+              <p className="text-[11px] tracking-[0.24em] text-teal-200">COMMUNITY HEALTH</p>
+              <h2 className="mt-2 text-2xl font-semibold">社区健康驾驶舱</h2>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-teal-50/85">
+                {cockpit?.community_name ?? communityNameState ?? "本社区"} · 近 28 天真实发言统计。
+                每一格、每一根柱都能追溯到原话，可以直接截图作为向街道办申请资源与经费的依据。
+              </p>
+              <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  { label: "进行中议题", value: cockpit?.summary.active_issues ?? 0 },
+                  { label: "本月发言", value: cockpit?.summary.month_messages ?? 0 },
+                  { label: "已谈拢", value: cockpit?.summary.closed_with_consensus ?? 0 },
+                  { label: "本月激烈表达", value: cockpit?.summary.month_extreme_words ?? 0 },
+                ].map((item) => (
+                  <div key={item.label} className="rounded-2xl bg-white/10 px-3 py-2.5">
+                    <dt className="text-[11px] text-teal-100/80">{item.label}</dt>
+                    <dd className="mt-0.5 text-xl font-semibold">{item.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+
+            {cockpitLoading && !cockpit && (
+              <div className="space-y-3">
+                <Skeleton className="h-32 w-full rounded-2xl" />
+                <Skeleton className="h-52 w-full rounded-2xl" />
+              </div>
+            )}
+
+            <div className="rounded-3xl bg-white/95 p-5 shadow-sm">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-semibold">本月居民最关心的三件事</h3>
+                  <p className="mt-1 text-xs text-stone-500">
+                    按本月议题标题与真实发言的词频统计，占比 = 该话题命中次数 / 全部话题命中次数。
+                  </p>
+                </div>
+                <span className="rounded-full bg-orange-50 px-3 py-1 text-[11px] text-orange-700">
+                  可直接写进申请材料
+                </span>
+              </div>
+              {cockpit && cockpit.topics.length > 0 ? (
+                <ul className="mt-4 space-y-3">
+                  {cockpit.topics.map((topic, index) => (
+                    <li key={topic.label}>
+                      <div className="flex items-baseline justify-between text-sm">
+                        <span className="font-medium">
+                          {index + 1}. {topic.label}
+                        </span>
+                        <span className="text-stone-500">
+                          {topic.ratio}% · {topic.count} 次提及
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-stone-100">
+                        <div
+                          className={`h-full rounded-full ${
+                            index === 0 ? "bg-[#FF7A45]" : index === 1 ? "bg-[#0D9488]" : "bg-amber-400"
+                          }`}
+                          style={{ width: `${Math.max(6, Number(topic.ratio))}%` }}
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-4 rounded-2xl bg-stone-50 p-4 text-sm text-stone-500">
+                  本月还没有足够的发言可以归纳话题。等第一轮议事开始，这里会自动长出来。
+                </p>
+              )}
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-3xl bg-white/95 p-5 shadow-sm" data-testid="emotion-heatmap">
+                <h3 className="text-base font-semibold">社区情绪热力图</h3>
+                <p className="mt-1 text-xs text-stone-500">
+                  近 28 天按「周几 × 时段」聚合。绿色越深越愿意商量，红色越深火药味越重；灰色代表没有发言。
+                </p>
+                {cockpit && cockpit.heatmap.total_messages > 0 ? (
+                  <>
+                    <div className="mt-4 grid grid-cols-[52px_repeat(4,minmax(0,1fr))] gap-1 text-[10px]">
+                      <span />
+                      {TIME_SLOT_LABELS.map((label) => (
+                        <span key={label} className="text-center text-stone-400">
+                          {label}
+                        </span>
+                      ))}
+                      {WEEKDAY_LABELS.map((weekday, dayIndex) => (
+                        <Fragment key={weekday}>
+                          <span className="flex items-center text-stone-400">{weekday}</span>
+                          {cockpit.heatmap.cells
+                            .filter((cell) => cell.weekday === dayIndex)
+                            .map((cell) => (
+                              <span
+                                key={`${cell.weekday}-${cell.slot}`}
+                                title={
+                                  cell.score === null
+                                    ? "该时段没有发言"
+                                    : `健康度 ${cell.score} · ${cell.messages} 条发言 · ${cell.extreme} 次激烈表达`
+                                }
+                                className={`flex h-9 items-center justify-center rounded-lg text-[10px] font-medium ${
+                                  cell.score === null
+                                    ? "bg-stone-100 text-stone-300"
+                                    : cell.score >= 70
+                                      ? "bg-emerald-200 text-emerald-900"
+                                      : cell.score >= 45
+                                        ? "bg-amber-200 text-amber-900"
+                                        : "bg-rose-200 text-rose-900"
+                                }`}
+                              >
+                                {cell.messages > 0 ? cell.messages : ""}
+                              </span>
+                            ))}
+                        </Fragment>
+                      ))}
+                    </div>
+                    <p className="mt-3 text-[11px] text-stone-400">
+                      综合健康度 {cockpit.heatmap.average_score ?? "—"}（50 为中性）· 样本{" "}
+                      {cockpit.heatmap.total_messages} 条发言
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-4 rounded-2xl bg-stone-50 p-4 text-sm text-stone-500">
+                    还没有足够的发言生成热力图。先开一场议事，情绪就会在这里沉淀成可解释的数据。
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-3xl bg-white/95 p-5 shadow-sm" data-testid="consensus-funnel">
+                <h3 className="text-base font-semibold">矛盾化解漏斗</h3>
+                <p className="mt-1 text-xs text-stone-500">
+                  看议题卡在哪一步：越往下掉得越多，越说明这一步需要人手和资源。
+                </p>
+                {cockpit ? (
+                  <ul className="mt-4 space-y-2.5">
+                    {cockpit.funnel.map((step, index) => (
+                      <li key={step.stage}>
+                        <div className="flex items-baseline justify-between text-xs">
+                          <span className="font-medium text-stone-700">{step.label}</span>
+                          <span className="text-stone-500">
+                            {step.count} 个
+                            {step.conversion !== null && (
+                              <span className={step.conversion >= 60 ? "ml-2 text-teal-700" : "ml-2 text-rose-600"}>
+                                转化 {step.conversion}%
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="mt-1 h-6 overflow-hidden rounded-lg bg-stone-100">
+                          <div
+                            className="flex h-full items-center justify-end rounded-lg bg-gradient-to-r from-teal-500 to-teal-700 px-2 text-[10px] font-medium text-white"
+                            style={{ width: `${Math.max(8, Number(step.ratio))}%`, opacity: 1 - index * 0.08 }}
+                          >
+                            {step.ratio}%
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-4 text-sm text-stone-500">正在统计…</p>
+                )}
+              </div>
+            </div>
           </section>
         )}
 

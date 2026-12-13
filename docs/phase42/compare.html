@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>议见 · 第四十二阶段 改造前后对比</title>
+<style>
+  :root {
+    --ink: #1f2937;
+    --muted: #9ca3af;
+    --line: #e5e7eb;
+    --orange: #ff7a45;
+    --teal: #0d9488;
+    --canvas: #f7f8fa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #fff;
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1240px; margin: 0 auto; padding: 56px 28px 72px; }
+  .eyebrow { font-size: 12px; letter-spacing: .14em; color: var(--muted); text-transform: uppercase; }
+  h1 { margin: 10px 0 8px; font-size: 30px; line-height: 1.25; letter-spacing: -.01em; }
+  .lede { margin: 0; color: #6b7280; font-size: 14px; line-height: 1.8; max-width: 720px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 40px; align-items: start; }
+  .panel { border-radius: 22px; background: #fafafa; padding: 18px; }
+  .panel h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  .panel .hint { margin: 0 0 14px; font-size: 12px; color: var(--muted); }
+  .tag-before { display: inline-block; border-radius: 999px; background: #f3f4f6; color: #6b7280; font-size: 11px; padding: 4px 10px; margin-bottom: 12px; }
+  .tag-after { display: inline-block; border-radius: 999px; background: #ecfdf5; color: #0f766e; font-size: 11px; padding: 4px 10px; margin-bottom: 12px; }
+
+  /* 改造前结构示意 */
+  .wire { background: #fff; border-radius: 16px; padding: 14px; border: 1px solid var(--line); }
+  .wire .stage-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .wire .stage-row span { border: 1px solid #eee; background: #fffaf0; color: #a16207; font-size: 10px; padding: 3px 8px; border-radius: 999px; }
+  .wire .cols { display: grid; grid-template-columns: 110px 1fr; gap: 10px; }
+  .wire .rail { border: 1px solid var(--line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .wire .rail i { display: block; height: 22px; border-radius: 6px; background: #fffaf0; border: 1px solid #fde68a; }
+  .wire .stream { display: flex; flex-direction: column; gap: 8px; }
+  .wire .sys { border: 1px dashed #ddd; border-radius: 8px; padding: 4px 8px; font-size: 9px; color: #aaa; text-align: center; }
+  .wire .bubble { border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: #fff; }
+  .wire .bubble u { display: block; height: 8px; background: #eef2f7; border-radius: 4px; margin-top: 6px; text-decoration: none; }
+  .wire .bubble u.short { width: 62%; }
+  .wire .composer { border: 1px solid #fde68a; border-radius: 10px; padding: 8px; display: flex; gap: 6px; align-items: center; margin-top: 10px; }
+  .wire .composer b { margin-left: auto; background: #b45309; color: #fff; font-size: 10px; padding: 4px 10px; border-radius: 8px; }
+  .wire .caption { margin-top: 10px; font-size: 11px; color: #9ca3af; line-height: 1.7; }
+  .anno { position: relative; font-size: 11px; color: #9ca3af; }
+  .anno::before { content: "·"; margin-right: 6px; }
+
+  /* 改造后截图 */
+  .shot { width: 100%; border-radius: 16px; display: block; border: 1px solid var(--line); }
+  .shot-note { margin-top: 10px; font-size: 11px; color: var(--muted); }
+  .bullets { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+  .bullets li { display: flex; gap: 10px; font-size: 13px; line-height: 1.7; color: #4b5563; }
+  .bullets li span { color: var(--orange); font-weight: 600; }
+  .bullets li em { font-style: normal; color: var(--teal); }
+
+  .section { margin-top: 52px; }
+  .section h3 { font-size: 18px; margin: 0 0 6px; }
+  .section p { margin: 0 0 18px; font-size: 13px; color: #6b7280; line-height: 1.8; }
+  .cards { display: grid; grid-template-columns: 1.25fr 1fr; gap: 24px; align-items: start; }
+  .card { border-radius: 20px; background: #fafafa; padding: 16px; }
+  .card h4 { margin: 0 0 8px; font-size: 13px; }
+  .card ul { margin: 0; padding-left: 16px; color: #6b7280; font-size: 12px; line-height: 1.9; }
+  .footer { margin-top: 44px; font-size: 11px; color: #b4bcc8; line-height: 1.8; }
+  @media (max-width: 900px) {
+    .grid, .cards { grid-template-columns: 1fr; }
+    h1 { font-size: 24px; }
+    .page { padding: 32px 18px 56px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="eyebrow">Phase 42 · Visual System</div>
+  <h1>议见厅：把“后台管理系统”改成“聊天的地方”</h1>
+  <p class="lede">
+    同一套功能，改造前后只差视觉层级与空间分配。左侧为改造前的信息密度示意（按上一版实现复刻），右侧为当前真实页面截图。
+  </p>
+
+  <div class="grid">
+    <section class="panel">
+      <span class="tag-before">改造前</span>
+      <h2>信息密度高、边界重</h2>
+      <p class="hint">阶段一排字、左侧常驻面板、系统消息也是气泡。</p>
+      <div class="wire">
+        <div class="stage-row">
+          <span>草稿</span><span>梳理分歧</span><span>提出主张</span><span>方案盲评</span><span>确认共识</span><span>已暂停</span><span>阶段报告</span><span>已结案</span>
+        </div>
+        <div class="cols">
+          <div class="rail">
+            <i></i><i></i><i></i><i></i>
+          </div>
+          <div class="stream">
+            <div class="sys">系统消息也包在气泡里</div>
+            <div class="bubble"><u></u><u class="short"></u></div>
+            <div class="bubble"><u></u><u></u><u class="short"></u></div>
+            <div class="bubble"><u></u><u class="short"></u></div>
+          </div>
+        </div>
+        <div class="composer"><span style="font-size:10px;color:#bbb">＋　按住说话　输入框</span><b>发送</b></div>
+        <p class="caption">边框、底色、面板同时抢注意力，聊天被挤在中间像一条表单。</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <span class="tag-after">改造后</span>
+      <h2>留白优先、层级清晰</h2>
+      <p class="hint">阶段收成一颗胶囊；系统消息退到背景；气泡回到对话。</p>
+      <a href="./after-room-desktop.png" target="_blank">
+        <img class="shot" src="./after-room-desktop.png" alt="改造后的议见厅桌面端" />
+      </a>
+      <p class="shot-note">1440 × 960 · 访客视角 · 聊天流强制 800px 居中</p>
+      <ul class="bullets">
+        <li><span>01</span>画布换成 <em>#F7F8FA</em> 暖灰，加 28px 极浅网格，宽屏不再空。</li>
+        <li><span>02</span>他人纯白气泡 + 1px 微阴影；自己浅橙气泡；系统消息居中 11px 灰字。</li>
+        <li><span>03</span>阶段收成一颗胶囊，点开才展开圆点列表；左侧信息进入 ☰ 抽屉。</li>
+      </ul>
+    </section>
+  </div>
+
+  <section class="section">
+    <h3>细节对齐</h3>
+    <p>把“罗列感”换成“按需出现”：小议卡片不再是大白板，操作变成一句话里的胶囊链接。</p>
+    <div class="cards">
+      <div class="card">
+        <h4>小议卡片（结构）</h4>
+        <div style="display:flex;gap:10px;align-items:flex-start;background:#fff;border-radius:14px;padding:14px">
+          <div style="width:30px;height:30px;border-radius:50%;background:#fff7ed;border:1px solid #fed7aa;flex:0 0 auto"></div>
+          <div style="font-size:13px;line-height:1.7;color:#1f2937">
+            <b>我是小议，今天只做一件事</b>
+            <div style="color:#6b7280;margin-top:4px">今天先做一件事：把各自关心的事说清楚</div>
+            <div style="color:#9ca3af;margin-top:6px;font-size:13px">
+              需要我帮你
+              <span style="color:#ea580c;font-weight:600;border-bottom:1px dashed #fdba74">整理立场卡</span>
+              吗？
+            </div>
+          </div>
+        </div>
+        <ul style="margin-top:12px">
+          <li>无底色、无边框，只保留头像与文字</li>
+          <li>操作是 inline 胶囊，不再占半屏</li>
+          <li>提示语压到 1—2 句</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h4>手机端</h4>
+        <a href="./after-room-mobile.png" target="_blank">
+          <img src="./after-room-mobile.png" alt="改造后的手机端议见厅" style="width:100%;border-radius:14px;border:1px solid var(--line)" />
+        </a>
+        <ul style="margin-top:12px">
+          <li>390 × 844 · 只剩聊天流与固定输入框</li>
+          <li>☰ 展开议题面板；右上角小议抽屉按角色分组</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h3>首页与模板库</h3>
+    <p>深棕色按钮全部替换为品牌暖橙 <em style="font-style:normal;color:#ff7a45">#FF7A45</em> / 深青 <em style="font-style:normal;color:#0d9488">#0D9488</em>；模板卡只留标题、一句简介与 3 个标签。</p>
+    <div class="card">
+      <a href="./after-home-desktop.png" target="_blank">
+        <img src="./after-home-desktop.png" alt="改造后的首页" style="width:100%;border-radius:14px;border:1px solid var(--line)" />
+      </a>
+    </div>
+  </section>
+
+  <p class="footer">
+    截图由无头 Chrome 对本地 dev server 实拍：/issue/10000000-0000-4000-8000-000000000001/room 与首页。
+    左侧“改造前”为结构示意，不是旧版本截图。
+  </p>
+</div>
+</body>
+</html>

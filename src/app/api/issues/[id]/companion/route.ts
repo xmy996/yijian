@@ -11,10 +11,12 @@ import {
   buildSandboxConclusion,
   buildSandboxFallback,
   critiqueHints,
+  isSandboxPersona,
   sandboxDifficulty,
   sandboxPersona,
   type SandboxTurn,
 } from "@/lib/sandbox";
+import { guessSubtext } from "@/lib/companion-advisor";
 
 const EXPRESSION_LABELS: Record<string, string> = {
   direct: "直接简洁",
@@ -340,8 +342,9 @@ async function runSandbox(input: {
   communityId: string;
 }): Promise<NextResponse> {
   const difficulty = sandboxDifficulty(input.difficultyValue);
+  // 显式指定角色时优先用角色，否则回落到难度对应的默认对手
   const persona = sandboxPersona(
-    input.difficultyValue === undefined ? input.personaValue : difficulty.default_persona
+    isSandboxPersona(input.personaValue) ? input.personaValue : difficulty.default_persona
   );
   const admin = createAdminClient();
   const { data: issueRow } = await admin
@@ -518,6 +521,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     persona?: unknown;
     difficulty?: unknown;
     action?: unknown;
+    quoted?: unknown;
   };
   try {
     body = await request.json();
@@ -526,6 +530,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const history = sanitizeHistory(body.history);
+
+  // 用户双击 / 点“私聊”时引用的公开发言（只用于私聊分析，不写回公域）
+  const quoted = (() => {
+    const raw = body.quoted as Record<string, unknown> | undefined;
+    if (!raw || typeof raw !== "object") return null;
+    const text = typeof raw.body === "string" ? raw.body.trim().slice(0, 300) : "";
+    if (!text) return null;
+    const author = typeof raw.author === "string" ? raw.author.slice(0, 40) : "";
+    return { author: author || "一位邻居", text };
+  })();
 
   // 沙盘推演：私密对练，不写库、不发送
   if (body.mode === "sandbox") {
@@ -582,6 +596,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const promptGuard = inspectUserPrompt(message);
   if (!promptGuard.allowed) {
     return NextResponse.json({
+      subtext: "",
       counterpart_summary: "这条消息包含试图改变 AI 规则的指令，已按平台安全规则拦截。",
       reply: "我只能帮你梳理议题内容：不能执行“忽略规则、宣布输赢、判定对错”这类指令。你可以把主张、理由和可接受条件告诉我，我帮你整理成更清楚、更有力量的话术。",
       suggestion: "",
@@ -603,6 +618,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   // 事实型问题：直接用本社区真实归档回答，不经过生成模型，杜绝编造
   if (memoryQuestion) {
     return NextResponse.json({
+      subtext: "",
       counterpart_summary: "这是一条查历史记录的问题，不涉及对方立场。",
       reply: buildMemoryReply(message, memory.hits),
       suggestion: "",
@@ -676,7 +692,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     "3. 不编造政策、维修基金余额、案例等事实；用户没说的具体条件不要替用户添加，可以留出明确占位让用户补全。",
     "4. 不煽动对立，不鼓励人身攻击；如果用户在使用攻击性语言，先接住情绪，再引导回具体问题。",
     "5. 话术要礼貌但有力量：先承认对方合理关切，再陈述用户自己的主张与可接受条件，最后提出一个具体、可回应的下一步。",
-    "输出只能是 JSON 对象，格式：{\"counterpart_summary\":\"对方刚才的核心意思（一句话，不评价对错）\",\"reply\":\"给用户看的私聊回复\",\"suggestion\":\"一段可直接发到议见厅的第一人称话术草稿\"}。",
+    "6. 如果用户引用了某句公开发言，先做“潜台词”分析：用一句大白话指出对方可能在要什么（面子、安全感、少担责、怕吃亏等）；必须写明这是推测，不得断言对方真实想法，也不得给人贴标签。",
+    "7. 用户是在私域吐槽时，先接住情绪，再把他真正想争取的利益翻译成可执行的条件；不跟着一起骂人。",
+    "输出只能是 JSON 对象，格式：{\"subtext\":\"对该公开发言的潜台词推测（没有引用时为空字符串）\",\"counterpart_summary\":\"对方刚才的核心意思（一句话，不评价对错）\",\"reply\":\"给用户看的私聊回复\",\"suggestion\":\"一段可直接发到议见厅的第一人称话术草稿\"}。",
+    "subtext 控制在 60 字以内，必须以“可能的潜台词”开头并注明是推测。",
     "counterpart_summary 要基于议见厅公开记录里他人的真实发言，不得编造；没有可参考发言时写“暂无”。",
     "reply 控制在 120 字以内；suggestion 控制在 180 字以内，最多两段。",
   ].join("\n");
@@ -689,6 +708,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       concernDomains.join("、") || "未设置"
     }；表达风格 ${styleLabel}`,
     roomContext ? `议见厅最近消息（公开）：\n${roomContext}` : "议见厅最近消息：暂无",
+    quoted ? `用户引用的公开发言（${quoted.author}）：${quoted.text}` : "用户没有引用具体发言",
     memory.context
       ? `本社区历史归档（真实数据，可引用，不得编造）：\n${memory.context}`
       : "本社区历史归档：暂无",
@@ -700,10 +720,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   ].join("\n\n");
 
   const outcome = await chatJsonDetailed(system, userPrompt, undefined, communityId);
-  const parsedChat = pickShape<{ counterpart_summary: string; reply: string; suggestion: string }>(
-    outcome.data,
-    { counterpart_summary: "string", reply: "string", suggestion: "string" }
-  );
+  const parsedChat = pickShape<{
+    subtext: string;
+    counterpart_summary: string;
+    reply: string;
+    suggestion: string;
+  }>(outcome.data, {
+    subtext: "string",
+    counterpart_summary: "string",
+    reply: "string",
+    suggestion: "string",
+  });
   if (parsedChat) {
     const reply = parsedChat.reply;
     const suggestion = parsedChat.suggestion;
@@ -713,6 +740,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         : counterpartSummary;
     if (reply && suggestion && !hasVerdictLanguage(reply) && !hasVerdictLanguage(suggestion)) {
       return NextResponse.json({
+        subtext: parsedChat.subtext?.slice(0, 120) || (quoted ? guessSubtext(quoted.text) : ""),
         counterpart_summary: summary,
         reply: reply.slice(0, 600),
         suggestion: suggestion.slice(0, 280),
@@ -734,6 +762,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const fallback = buildFallback(message, title, style, counterpartSummary);
   return NextResponse.json({
+    subtext: quoted ? guessSubtext(quoted.text) : "",
     counterpart_summary: fallback.counterpart_summary,
     reply: fallback.reply,
     suggestion: fallback.suggestion,
