@@ -15,6 +15,8 @@ export interface CommunitySettings {
   community_label: string | null;
   /** 楼栋配置清单；为空时回退到默认楼栋 */
   buildings: string[];
+  /** 第五十八阶段：公共维修严苛模式——必须先发现场照片才能发布立场卡 */
+  require_photo_evidence: boolean;
   updated_at: string | null;
 }
 
@@ -26,6 +28,7 @@ export const EMPTY_COMMUNITY_SETTINGS: CommunitySettings = {
   street: null,
   community_label: null,
   buildings: [],
+  require_photo_evidence: false,
   updated_at: null,
 };
 
@@ -37,6 +40,7 @@ export interface CommunitySettingsInput {
   street?: unknown;
   community_label?: unknown;
   buildings?: unknown;
+  require_photo_evidence?: unknown;
 }
 
 export interface NormalizedCommunitySettings {
@@ -47,6 +51,7 @@ export interface NormalizedCommunitySettings {
   street: string;
   community_label: string;
   buildings: string[];
+  require_photo_evidence: boolean;
 }
 
 export type CommunitySettingsValidation =
@@ -89,7 +94,16 @@ export function normalizeCommunitySettingsInput(raw: CommunitySettingsInput): Co
 
   return {
     ok: true,
-    value: { name, province, city, district, street, community_label: communityLabel, buildings },
+    value: {
+      name,
+      province,
+      city,
+      district,
+      street,
+      community_label: communityLabel,
+      buildings,
+      require_photo_evidence: raw.require_photo_evidence === true,
+    },
   };
 }
 

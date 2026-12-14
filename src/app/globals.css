@@ -734,6 +734,63 @@ html.senior-mode .speak-button {
   animation: yj-confetti-fall linear forwards;
 }
 
+/* ---------- 第五十二阶段：全局动态向导（议小伴小精灵） ---------- */
+@keyframes yj-guide-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.035);
+  }
+}
+
+.yj-guide-breathe {
+  animation: yj-guide-breathe 3.6s ease-in-out infinite;
+  transform-origin: 50% 92%;
+}
+
+/* 脚下柔光：像小精灵悬浮时的呼吸光圈 */
+@keyframes yj-guide-halo {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.55;
+  }
+  70%,
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+.yj-guide-halo {
+  animation: yj-guide-halo 3.2s ease-out infinite;
+}
+
+/* 探头：从卡片边缘探出，轻轻点头示意 */
+@keyframes yj-guide-peek {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(2deg);
+  }
+}
+
+.yj-guide-peek {
+  animation: yj-guide-peek 3.4s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yj-guide-breathe,
+  .yj-guide-halo,
+  .yj-guide-peek {
+    animation: none !important;
+  }
+}
+
 /* 利益显微镜：44px 触摸热区 + 28px 手柄，手指横向拖动、页面纵向滚动互不抢手势 */
 .interest-range {
   -webkit-appearance: none;

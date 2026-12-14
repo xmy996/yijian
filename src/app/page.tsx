@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
-import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
-import { XiaoyiAssistant } from "@/components/xiaoyi-assistant";
+import { XiaoyiFace, XiaoyiMascotFigure } from "@/components/room/xiaoyi-mascot";
+import { HomeTour } from "@/components/home-tour";
 import type { IssueListItem } from "@/lib/app-options";
 
 interface FeedPost {
@@ -184,14 +184,43 @@ export default function HomePage() {
           {/* 你的待办：核心卡片 */}
           <section
             data-testid="home-todo"
-            className="rounded-3xl bg-white p-5 shadow-sm sm:p-6 lg:col-span-2"
+            className="relative rounded-3xl bg-white p-5 shadow-sm sm:p-6 lg:col-span-2"
           >
+            {!loading && totalTodo > 0 && (
+              <div className="pointer-events-none absolute -top-9 right-2 z-10 flex items-end gap-1 sm:-top-10 sm:right-3">
+                <span className="yj-guide-peek inline-block">
+                  <XiaoyiMascotFigure width={52} />
+                </span>
+                <Link
+                  href={pendingIssues.length > 0 ? "/issues?filter=pending" : "/me"}
+                  className="pointer-events-auto mb-4 max-w-[172px] rounded-2xl rounded-bl-sm bg-white px-2.5 py-1.5 text-[10px] leading-4 text-orange-800 shadow-[0_10px_24px_-16px_rgba(120,70,20,0.7)] ring-1 ring-orange-100 transition hover:-translate-y-0.5 hover:bg-orange-50 sm:mb-5 sm:max-w-none sm:text-[11px]"
+                >
+                  {pendingIssues.length > 0 ? (
+                    <>
+                      你有 {pendingIssues.length} 个表态没做哦，
+                      <br />
+                      点这里直接去 →
+                    </>
+                  ) : (
+                    <>
+                      你有 {pendingTasks.length} 个任务待处理，
+                      <br />
+                      点这里直接去 →
+                    </>
+                  )}
+                </Link>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <XiaoyiFace size={32} />
                 <h2 className="text-sm font-semibold text-stone-800">小议帮你整理的待办</h2>
               </div>
-              <Link href="/issues" className="text-xs text-stone-400 transition hover:text-orange-600">
+              <Link
+                href="/issues"
+                data-testid="home-goto-square"
+                className="text-xs text-stone-400 transition hover:text-orange-600"
+              >
                 议题广场 →
               </Link>
             </div>
@@ -344,7 +373,7 @@ export default function HomePage() {
         </section>
       </main>
 
-      <XiaoyiAssistant context="home" />
+      <HomeTour />
     </>
   );
 }

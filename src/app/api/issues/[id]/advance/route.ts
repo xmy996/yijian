@@ -42,6 +42,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const admin = createAdminClient();
+  const { data: beforeIssue } = await admin.from("issues").select("current_stage").eq("id", id).maybeSingle();
+  const fromStage = (beforeIssue?.current_stage as string | undefined) ?? null;
   if (nextStage === "CLOSED" && closureType === "closed_with_consensus") {
     const { data: card } = await admin
       .from("consensus_cards")
@@ -77,6 +79,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       { error: error.message, code: error.code, details: error.details },
       { status }
     );
+  }
+
+  // 阶段闯关：推进成功后在聊天流中间留一张仪式感总结卡（含人数、最大分歧、下一步）
+  if (fromStage && fromStage !== nextStage) {
+    const summary = await buildStageSummary(admin, id, fromStage, nextStage);
+    await admin.from("room_messages").insert({
+      issue_id: id,
+      sender_id: user.id,
+      message_type: "system",
+      body: `🎉 ${celebrationText(nextStage)}`,
+      payload: { kind: "stage_summary", ...summary },
+    });
   }
 
   // 结案后自动复盘：生成“社区经验卡片”进入知识库案例层待审核
@@ -145,4 +159,79 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   return NextResponse.json({ issue: data, experience, covenant, memory, mediation_story: mediationStory });
+}
+
+const NEXT_ACTIONS: Record<string, string> = {
+  FRAMING: "补充事实，把分歧地图看清楚",
+  POSITIONING: "提交你的立场卡，写清底线条件",
+  HYBRIDIZING: "完成方案盲评，看看哪个更合理",
+  CONSOLIDATING: "逐条确认谈拢卡，别让少数意见被漏掉",
+  CLOSED: "按任务清单执行，按时复盘",
+  PAUSED: "先补关键事实，再恢复讨论",
+  PAUSED_REPORT: "围绕阶段报告补齐缺口",
+};
+
+function celebrationText(nextStage: string): string {
+  switch (nextStage) {
+    case "FRAMING":
+      return "大家开始梳理分歧了，先把事实摆清楚！";
+    case "POSITIONING":
+      return "大家已完成分歧梳理，进入提出主张阶段！";
+    case "HYBRIDIZING":
+      return "大家已完成立场表达，进入方案盲评阶段！";
+    case "CONSOLIDATING":
+      return "方案已达到共识阈值，进入谈拢卡确认阶段！";
+    case "CLOSED":
+      return "议题已结案，感谢每一位认真表达的邻居！";
+    default:
+      return "议题已进入新阶段，继续往前推进。";
+  }
+}
+
+/** 阶段总结：核心支持/反对人数、最大分歧 TOP1、下一步动作 */
+async function buildStageSummary(
+  admin: ReturnType<typeof createAdminClient>,
+  issueId: string,
+  fromStage: string,
+  toStage: string
+) {
+  const [{ data: messages }, { data: cards }, { data: map }] = await Promise.all([
+    admin.from("room_messages").select("payload").eq("issue_id", issueId).eq("message_type", "position_card"),
+    admin.from("position_cards").select("id").eq("issue_id", issueId).eq("status", "published"),
+    admin
+      .from("divergence_maps")
+      .select("nodes")
+      .eq("issue_id", issueId)
+      .order("stage_version", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  let support = 0;
+  let oppose = 0;
+  let abstain = 0;
+  for (const row of messages ?? []) {
+    const payload = (row.payload ?? {}) as Record<string, unknown>;
+    if (payload.quick_stance !== true) continue;
+    if (payload.stance === "support") support += 1;
+    else if (payload.stance === "oppose") oppose += 1;
+    else if (payload.stance === "abstain") abstain += 1;
+  }
+
+  const nodes = Array.isArray(map?.nodes) ? (map.nodes as Array<Record<string, unknown>>) : [];
+  const top =
+    nodes.find((node) => node.divergence_type === "principle") ??
+    nodes.find((node) => typeof node.description === "string") ??
+    null;
+
+  return {
+    from_stage: fromStage,
+    to_stage: toStage,
+    support,
+    oppose,
+    abstain,
+    card_count: (cards ?? []).length,
+    top_divergence: typeof top?.description === "string" ? top.description : "暂无记录",
+    next_action: NEXT_ACTIONS[toStage] ?? "继续推进议题",
+  };
 }

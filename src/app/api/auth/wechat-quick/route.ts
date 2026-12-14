@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getIssueCommunityMap, resolveIssueCommunity, setUserCommunity } from "@/lib/server/community-store";
 import { isWeChatUA, normalizePhoneTail, wechatAccountEmail } from "@/lib/wechat";
+import { resolveDisplayName } from "@/lib/privacy";
 
 /**
  * 微信环境极速体验（模拟，不接真实微信 SDK）：
@@ -80,10 +81,21 @@ export async function POST(request: Request) {
     if (issue) {
       issueId = issue.id;
       // 一步直达：加入议题，并跟随议题所属社区，避免进厅后看不到本小区内容
-      await admin.from("issue_members").insert({ issue_id: issue.id, user_id: userId, stakeholder_type: "resident" }).then(
-        () => null,
-        () => null
-      );
+      const { data: joined, error: joinError } = await admin
+        .from("issue_members")
+        .upsert(
+          { issue_id: issue.id, user_id: userId, stakeholder_type: "resident" },
+          { onConflict: "issue_id,user_id", ignoreDuplicates: true }
+        )
+        .select("user_id");
+      if (!joinError && (joined?.length ?? 0) > 0) {
+        await admin.from("room_messages").insert({
+          issue_id: issue.id,
+          sender_id: userId,
+          message_type: "system",
+          body: `『${resolveDisplayName(nickname, userId)}』加入了议题。`,
+        });
+      }
       const map = await getIssueCommunityMap(admin, [issue.id]);
       await setUserCommunity(admin, userId, resolveIssueCommunity(issue.id, map));
     }

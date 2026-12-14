@@ -133,3 +133,76 @@ export function guessSubtext(quote: string): string {
   }
   return "可能的潜台词：他在试探你的底线和诚意。这是推测，不是对方确认的原意——建议现场再用一句话核对。";
 }
+
+/** 情绪升级 / 攻击性表达：先接住人，再谈事 */
+const OUTBURST_PATTERN =
+  /(自私|恶心|不要脸|不讲理|无赖|欺负人|绝对不同意|绝不同意|坚决反对|没得谈|没法沟通|气死|忍不了|烦死|凭什么)/;
+
+export function isEmotionalOutburst(text: string): boolean {
+  return OUTBURST_PATTERN.test(text);
+}
+
+/**
+ * 高情商战术草稿：不跟着骂人，也不劝用户忍。
+ * 结构固定为「承认对方合理关切 → 陈述自己的具体影响 → 给出可交换条件」。
+ */
+export function buildTacticalDraft(): string {
+  return "我理解大家想尽快推进，但作为XX（比如一楼住户），采光和噪音对我的影响确实很大。只要施工时间、影响补偿和后期维保能写清楚，我愿意继续往下谈。";
+}
+
+const LOW_MOOD_PATTERN = /(难过|委屈|心累|心寒|想哭|郁闷|沮丧|失望|心凉|难受|疲惫|撑不住|刚吵完|吵了一架|心里堵|不想说话)/;
+
+/** 既识别争吵，也识别低落；只用于私域关怀，不给用户贴情绪标签 */
+export function needsEmotionalCare(text: string): boolean {
+  return isEmotionalOutburst(text) || LOW_MOOD_PATTERN.test(text);
+}
+
+export function buildEmotionalCare() {
+  return {
+    message: "别往心里去，大家都是为了小区好。先喝口水、缓一缓，我们去社区动态看看邻里日常，换口气再回来。",
+    href: "/community",
+    cta: "去社区动态透透气",
+  };
+}
+
+/**
+ * 长按 / 双击公开发言后的“一句话速读”。
+ * 只做保守的文字概括，不推断对方人品、动机或对错。
+ */
+export function summarizePublicMessage(author: string, body: string): string {
+  const who = author.trim() || "对方";
+  const text = body.trim().replace(/\s+/g, " ");
+  if (!text) return `${who}这条发言没有可概括的文字。`;
+  if (/(车位|停车|地锁)/.test(text) && /(太远|很远|有点远|距离远)/.test(text)) {
+    return `${who}在抱怨车位太远。`;
+  }
+  if (/(采光|日照|遮挡|阳光)/.test(text)) return `${who}在担心采光和日照受到影响。`;
+  if (/(噪音|噪声|扰民|施工声)/.test(text)) return `${who}在担心噪音影响生活。`;
+  if (/(维保|维护|保养|后期.*谁|后续.*谁)/.test(text)) return `${who}在追问后期维保由谁负责。`;
+  if (/(费用|分摊|出钱|预算|补偿|维修基金|物业费)/.test(text)) {
+    return `${who}在追问费用、分摊或补偿的边界。`;
+  }
+  if (/(规定|程序|依据|合规|签字|文件)/.test(text)) return `${who}在追问程序和书面依据。`;
+  if (/(宠物|养狗|遛狗|牵绳|猫|犬)/.test(text)) return `${who}在关注宠物管理问题。`;
+  if (/(电梯|加梯)/.test(text)) return `${who}在讨论加装电梯的条件。`;
+  if (/(绿地|广场|晾晒|种菜|公共空间)/.test(text)) return `${who}在关注公共空间怎么使用。`;
+
+  const sentence = text.split(/[。！？!?；;]/).map((part) => part.trim()).find(Boolean) ?? text;
+  const core = sentence.length > 52 ? `${sentence.slice(0, 52)}…` : sentence;
+  return `${who}的核心意思是：${core}。`;
+}
+
+/** 任务拖延时提供“怎么推进”的草稿，不代替用户在群里催办 */
+export function buildTaskNudge(input: {
+  issueTitle: string;
+  description: string;
+  dueDate?: string | null;
+}): string {
+  const issueTitle = input.issueTitle.trim() || "这次议题";
+  const description = input.description.trim() || "后续事项";
+  const due = input.dueDate ? `在 ${input.dueDate} 前` : "在这周内";
+  const action = /签字|签名|签署/.test(description)
+    ? "还缺相关邻居的签字确认"
+    : "还需要大家一起确认剩下的材料和配合事项";
+  return `各位邻居好，《${issueTitle}》的后续事项“${description}”还需要继续推进，目前${action}。想请大家${due}抽时间配合一下；有不方便的地方请直接告诉我，我来协调。谢谢大家，咱们一起把这件事办完。`;
+}

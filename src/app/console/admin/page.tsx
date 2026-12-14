@@ -9,6 +9,7 @@ import { COMMUNITY_TAG_OPTIONS } from "@/lib/community";
 import { GRID_CSV_TEMPLATE, parseGridCsv, type GridImportRow } from "@/lib/grid-import";
 import { drawWarReport, measureWarReport, WAR_WIDTH, type WarReportModel } from "@/lib/war-report-canvas";
 import { XiaoyiAssistant } from "@/components/xiaoyi-assistant";
+import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
 import { templateLabel, type IssueListItem, type KbReviewItem } from "@/lib/app-options";
 import {
   formatDays,
@@ -24,6 +25,8 @@ import {
 } from "@/lib/cockpit";
 import { isManagementRole } from "@/lib/roles";
 import { SystemSettingsPanel } from "@/components/console/system-settings-panel";
+import { PointsMallPanel } from "@/components/console/points-mall-panel";
+import { GovernanceCommandCenter } from "@/components/console/governance-command-center";
 
 const STAGE_LABEL: Record<string, string> = {
   DRAFT: "草稿",
@@ -63,8 +66,18 @@ interface HealthItem {
 
 export default function AdminConsolePage() {
   const [tab, setTab] = useState<
-    "cockpit" | "issues" | "kb" | "community" | "settings" | "effectiveness" | "health" | "alerts" | "export"
-  >("cockpit");
+    | "home"
+    | "cockpit"
+    | "issues"
+    | "kb"
+    | "community"
+    | "settings"
+    | "effectiveness"
+    | "health"
+    | "alerts"
+    | "export"
+    | "points"
+  >("home");
   const [cockpit, setCockpit] = useState<CockpitData | null>(null);
   const [cockpitLoading, setCockpitLoading] = useState(true);
   const [access, setAccess] = useState<"checking" | "ok" | "denied">("checking");
@@ -902,6 +915,13 @@ export default function AdminConsolePage() {
             <p className="mt-1 text-xs text-black/50">议题池与知识库审核队列 · Supabase 云端真实数据</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/practices"
+              data-testid="practices-entry"
+              className="rounded-full border border-teal-300 bg-white px-3 py-1 text-xs text-teal-800 hover:border-teal-500"
+            >
+              全国优秀协商案例
+            </Link>
             <button
               type="button"
               onClick={() => void exportCommunityData()}
@@ -939,122 +959,69 @@ export default function AdminConsolePage() {
           </div>
         </dl>
 
-        <div className="-mx-4 mt-6 flex gap-2 overflow-x-auto border-b border-orange-100 px-4 text-sm [&>button]:shrink-0 [&>button]:whitespace-nowrap sm:mx-0 sm:px-0">
+        <div className="mt-5 flex flex-wrap items-center gap-2 rounded-2xl border border-orange-100 bg-white/80 p-2 shadow-sm">
           <button
             type="button"
-            data-testid="tab-cockpit"
-            onClick={() => setTab("cockpit")}
+            data-testid="tab-home"
+            onClick={() => setTab("home")}
             className={
-              tab === "cockpit"
-                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
-                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
+              tab === "home"
+                ? "rounded-xl bg-[#123f3b] px-3 py-1.5 text-xs font-medium text-white"
+                : "rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
             }
           >
-            社区健康驾驶舱
+            🧭 AI 指挥中心
           </button>
           <button
             type="button"
-            onClick={() => setTab("issues")}
-            className={
-              tab === "issues"
-                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
-                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
-            }
-          >
-            议题池
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("kb")}
-            className={
-              tab === "kb"
-                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
-                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
-            }
-          >
-            知识库审核队列
-            {pending.length > 0 && (
-              <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] text-rose-700">
-                {pending.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("community")}
-            className={
-              tab === "community"
-                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
-                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
-            }
-          >
-            社区建设
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("settings")}
             data-testid="tab-settings"
+            onClick={() => setTab("settings")}
             className={
               tab === "settings"
-                ? "border-b-2 border-stone-800 px-1 pb-2 font-medium text-stone-900"
-                : "px-1 pb-2 text-stone-500 hover:text-stone-800"
+                ? "rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-medium text-white"
+                : "rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
             }
           >
-            系统设置
+            ⚙️ 系统设置
           </button>
-          <button
-            type="button"
-            onClick={() => setTab("effectiveness")}
-            className={
-              tab === "effectiveness"
-                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
-                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
-            }
+          <a
+            href="/console/dashboard"
+            className="rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
           >
-            治理成效
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("health")}
-            className={
-              tab === "health"
-                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
-                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
-            }
+            🖥️ 全息大屏
+          </a>
+          <a
+            href="/console/handover"
+            className="rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
           >
-            议题健康度巡检
-            {staleCount > 0 && (
-              <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] text-rose-700">{staleCount}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("alerts")}
-            className={
-              tab === "alerts"
-                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
-                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
-            }
+            🗂️ 交接报告
+          </a>
+          <a
+            href="/console/care"
+            className="rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
           >
-            通知
-            {staleCount + pending.length > 0 && (
-              <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">
-                {staleCount + pending.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("export")}
-            className={
-              tab === "export"
-                ? "border-b-2 border-orange-600 px-1 pb-2 font-medium text-orange-700"
-                : "px-1 pb-2 text-stone-500 hover:text-orange-700"
-            }
+            🧡 关怀雷达
+          </a>
+          <a
+            href="/console/yearbook"
+            className="rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
           >
-            导出
-          </button>
+            📖 微年鉴
+          </a>
+          <span className="ml-auto hidden text-[10px] text-stone-400 sm:block">
+            其余功能已交给主任助手，直接说需求即可
+          </span>
         </div>
+
+        {tab !== "home" && (
+          <button
+            type="button"
+            onClick={() => setTab("home")}
+            className="mt-3 text-[11px] text-stone-400 hover:text-orange-700"
+          >
+            ← 返回 AI 指挥中心
+          </button>
+        )}
 
         {loading && (
           <div aria-busy="true" aria-label="正在加载治理台数据" className="mt-4 space-y-3">
@@ -1251,6 +1218,10 @@ export default function AdminConsolePage() {
               催办会以“小议”身份发一条温和提醒，并在所有参与者的通知中心生成未读消息；同一议题 6 小时内只能催办一次。
             </p>
           </section>
+        )}
+
+        {tab === "home" && (
+          <GovernanceCommandCenter onNavigate={(next) => setTab(next as typeof tab)} />
         )}
 
         {tab === "cockpit" && (
@@ -2251,14 +2222,16 @@ export default function AdminConsolePage() {
               <form onSubmit={saveCommunityProfile} className="mt-3">
                 <label className="block text-xs text-black/55">
                   社区简介
-                  <textarea
-                    value={communityDescription}
-                    onChange={(event) => setCommunityDescription(event.target.value)}
-                    rows={3}
-                    maxLength={500}
-                    placeholder="例如：2000 年前建成的老旧小区，60 岁以上居民占 40%，无地下车库，地面车位约 80 个。"
-                    className="mt-1 w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-sm outline-none focus:border-teal-500"
-                  />
+                  <CompanionTextareaGuide scene="community_profile" className="mt-1">
+                    <textarea
+                      value={communityDescription}
+                      onChange={(event) => setCommunityDescription(event.target.value)}
+                      rows={3}
+                      maxLength={500}
+                      placeholder="例如：2000 年前建成的老旧小区，60 岁以上居民占 40%，无地下车库，地面车位约 80 个。"
+                      className="w-full rounded-lg border border-teal-200 bg-white px-3 py-2 text-sm outline-none focus:border-teal-500"
+                    />
+                  </CompanionTextareaGuide>
                 </label>
 
                 <p className="mt-3 text-xs text-black/55">社区特征标签</p>
@@ -2331,13 +2304,15 @@ export default function AdminConsolePage() {
                 </label>
                 <label className="block text-xs text-black/55 sm:col-span-2">
                   正文
-                  <textarea
-                    value={upload.content}
-                    onChange={(event) => setUpload((current) => ({ ...current, content: event.target.value }))}
-                    rows={4}
-                    placeholder="粘贴本小区的规则原文、管理办法或历史处理办法…"
-                    className="mt-1 w-full rounded-lg border border-orange-100 px-3 py-2 text-sm outline-none focus:border-orange-400"
-                  />
+                  <CompanionTextareaGuide scene="kb_entry" className="mt-1">
+                    <textarea
+                      value={upload.content}
+                      onChange={(event) => setUpload((current) => ({ ...current, content: event.target.value }))}
+                      rows={4}
+                      placeholder="粘贴本小区的规则原文、管理办法或历史处理办法…"
+                      className="w-full rounded-lg border border-orange-100 px-3 py-2 text-sm outline-none focus:border-orange-400"
+                    />
+                  </CompanionTextareaGuide>
                 </label>
                 <div className="sm:col-span-2">
                   <button
@@ -2414,6 +2389,8 @@ export default function AdminConsolePage() {
             </div>
           </section>
         )}
+        {tab === "points" && <PointsMallPanel />}
+
         {tab === "settings" && (
           <SystemSettingsPanel
             initialSection={aiExhausted ? "ai" : "basic"}

@@ -1,4 +1,5 @@
 import type { IssueStage } from "@/lib/stage-machine";
+import type { OwnershipStatus } from "@/lib/ownership";
 
 /** 议题模板：面向真实高频场景，简洁四类；历史模板仅用于展示兼容 */
 export const TEMPLATE_OPTIONS = [
@@ -65,6 +66,8 @@ export interface PersonaProfile {
   proxy_signal_enabled: boolean;
   /** 所属楼栋（微观网格议事用），空字符串表示未绑定 */
   building?: string;
+  /** 产权状态：业主 / 租户 / 家属；未设置时按业主处理 */
+  ownership?: OwnershipStatus | null;
 }
 
 /** 进入 /me 时的占位初始值，真实数据由 /api/me 从 negotiation_profiles 加载覆盖 */
@@ -75,6 +78,7 @@ export const DEFAULT_PERSONA: PersonaProfile = {
   expression_style: "facts_first",
   proxy_signal_enabled: false,
   building: "",
+  ownership: null,
 };
 
 /** 首页 / 治理台议题列表项：与 /api/issues、/api/admin/overview 返回对齐 */

@@ -11,6 +11,13 @@ import {
   type ConsensusCardContent,
 } from "@/lib/consensus-card";
 import type { MinorityOpinion } from "@/lib/agents/pause-reporter";
+import { getOwnershipMap } from "@/lib/server/ownership-store";
+import {
+  buildTenantDemandText,
+  canVoteInBallot,
+  votingRightOf,
+  type OwnershipStatus,
+} from "@/lib/ownership";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -76,6 +83,9 @@ async function statePayload(admin: Admin, issueId: string, context: IssueContext
     ? await admin.from("profiles").select("id, display_name").in("id", memberIds)
     : { data: [] as Array<{ id: string; display_name: string }> };
   const names = new Map((profiles ?? []).map((row) => [row.id as string, row.display_name as string]));
+  const ownershipMap = await getOwnershipMap(admin, memberIds);
+  const ownerMemberIds = memberIds.filter((memberId) => canVoteInBallot(ownershipMap.get(memberId)));
+  const myOwnership: OwnershipStatus | null = ownershipMap.get(context.userId) ?? null;
   const parsed = card ? validateConsensusContent(card.content) : null;
   const content = parsed?.ok ? parsed.content : null;
   const revision = content ? revisionOf(content) : null;
@@ -93,6 +103,8 @@ async function statePayload(admin: Admin, issueId: string, context: IssueContext
     members: memberIds.map((userId) => ({
       user_id: userId,
       display_name: names.get(userId) ?? "居民",
+      ownership: ownershipMap.get(userId) ?? "owner",
+      can_confirm: canVoteInBallot(ownershipMap.get(userId)),
       confirmed_count: content
         ? new Set(currentConfirmations.filter((row) => row.user_id === userId).map((row) => row.item_key)).size
         : 0,
@@ -100,6 +112,9 @@ async function statePayload(admin: Admin, issueId: string, context: IssueContext
         ? isConsensusFullyConfirmed(content, [userId], confirmations, revision as string)
         : false,
     })),
+    my_voting_right: votingRightOf(myOwnership),
+    owner_member_count: ownerMemberIds.length,
+    tenant_member_count: memberIds.length - ownerMemberIds.length,
     my_confirmed_keys: Array.from(
       new Set(
         currentConfirmations
@@ -108,7 +123,7 @@ async function statePayload(admin: Admin, issueId: string, context: IssueContext
       )
     ),
     fully_confirmed: content
-      ? isConsensusFullyConfirmed(content, memberIds, confirmations, revision as string)
+      ? isConsensusFullyConfirmed(content, ownerMemberIds, confirmations, revision as string)
       : false,
   };
 }
@@ -135,7 +150,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "NOT_ISSUE_MEMBER" }, { status: 403 });
   }
 
-  let body: { action?: unknown; card_id?: unknown; content?: unknown; item_key?: unknown };
+  let body: { action?: unknown; card_id?: unknown; content?: unknown; item_key?: unknown; note?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -286,6 +301,43 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: "CONFIRMATION_ITEM_NOT_FOUND" }, { status: 404 });
     }
     const revision = revisionOf(content);
+    const { data: memberRows } = await admin.from("issue_members").select("user_id").eq("issue_id", id);
+    const memberIds = (memberRows ?? []).map((row) => row.user_id as string);
+    const ownershipMap = await getOwnershipMap(admin, memberIds);
+    const ownerMemberIds = memberIds.filter((memberId) => canVoteInBallot(ownershipMap.get(memberId)));
+
+    // 第五十九阶段：租户在谈拢卡确认环节同样只表达诉求，不计入确认完成度
+    if (!canVoteInBallot(ownershipMap.get(context.userId))) {
+      const itemLabel = consensusConfirmationItems(content).find((item) => item.key === itemKey)?.text ?? itemKey;
+      const note = typeof body.note === "string" ? body.note.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+      await admin.from("audit_logs").insert({
+        actor_id: context.userId,
+        action: "consensus_tenant_demand",
+        target_type: "consensus_card",
+        target_id: cardId,
+        metadata: { issue_id: id, item_key: itemKey, revision, has_note: Boolean(note) },
+      });
+      await admin.from("room_messages").insert({
+        issue_id: id,
+        sender_id: context.userId,
+        message_type: "text",
+        body: buildTenantDemandText(`谈拢卡事项「${itemLabel}」`, note || "租户无表决权，诉求已记录"),
+        payload: {
+          kind: "tenant_demand",
+          option: itemLabel,
+          demand: note || null,
+          anonymous: false,
+          host_ai: false,
+          scene: "consensus",
+        },
+      });
+      return NextResponse.json({
+        ...(await statePayload(admin, id, context)),
+        tenant_demand_recorded: true,
+        message: "你的诉求已记录为“租户心声”，将随谈拢卡与纪要一并留存；业主确认环节不受影响。",
+      });
+    }
+
     let confirmations = await confirmationRows(admin, cardId);
     const already = confirmations.some(
       (row) => row.user_id === context.userId && row.item_key === itemKey && row.revision === revision
@@ -302,9 +354,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       confirmations = await confirmationRows(admin, cardId);
     }
 
-    const { data: memberRows } = await admin.from("issue_members").select("user_id").eq("issue_id", id);
-    const memberIds = (memberRows ?? []).map((row) => row.user_id as string);
-    const complete = isConsensusFullyConfirmed(content, memberIds, confirmations, revision);
+    const complete = isConsensusFullyConfirmed(content, ownerMemberIds, confirmations, revision);
     if (complete) {
       const { data: profiles } = await admin.from("profiles").select("id, display_name").in("id", memberIds);
       const confirmedContent: ConsensusCardContent = {

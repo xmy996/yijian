@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
+import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
 
 /**
  * 3 分钟新手互动导览：纯前端假数据，不写任何数据库、不创建真实议题。
@@ -133,13 +134,15 @@ export function OnboardingTour({
           {step === 1 && (
             <div className="space-y-3">
               <p className="text-sm text-stone-700">先别管体面，直接把烦心事说出来。</p>
-              <textarea
-                data-testid="onboarding-complaint"
-                value={complaint}
-                onChange={(event) => setComplaint(event.target.value)}
-                rows={3}
-                className="w-full rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-orange-400"
-              />
+              <CompanionTextareaGuide scene="onboarding_complaint">
+                <textarea
+                  data-testid="onboarding-complaint"
+                  value={complaint}
+                  onChange={(event) => setComplaint(event.target.value)}
+                  rows={3}
+                  className="w-full rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-orange-400"
+                />
+              </CompanionTextareaGuide>
               <div className="flex flex-wrap gap-1.5">
                 {PRESET_COMPLAINTS.map((item) => (
                   <button

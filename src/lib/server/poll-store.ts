@@ -1,13 +1,25 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PollDefinition, PollOptionResult, PollState } from "@/lib/poll";
+export { derivePollClosure } from "@/lib/poll";
+import { getOwnershipMap } from "@/lib/server/ownership-store";
+import {
+  canVoteInBallot,
+  normalizeTenantDemandPayload,
+  votingRightOf,
+  type OwnershipStatus,
+  type TenantDemandRecord,
+} from "@/lib/ownership";
 
-/** 从 room_messages 读取极简表决的定义与投票统计。投票与定义都存在 payload 中，不新增表/列。 */
+/**
+ * 从 room_messages 读取极简表决的定义与投票统计。投票与定义都存在 payload 中，不新增表/列。
+ * 第五十九阶段起：只有业主/家属的 poll_vote 计票；租户的 tenant_demand 单独收集、原样保留。
+ */
 export async function loadPollState(
   admin: SupabaseClient,
   issueId: string,
   userId: string
 ): Promise<PollState | null> {
-  const [issueRes, defRes, voteRes, memberRes] = await Promise.all([
+  const [issueRes, defRes, voteRes, memberRes, demandRes] = await Promise.all([
     admin
       .from("issues")
       .select("id,title,current_stage,closure_type,consensus_threshold,created_by")
@@ -26,6 +38,13 @@ export async function loadPollState(
       .eq("issue_id", issueId)
       .contains("payload", { kind: "poll_vote" }),
     admin.from("issue_members").select("user_id").eq("issue_id", issueId),
+    admin
+      .from("room_messages")
+      .select("id, sender_id, body, payload, created_at")
+      .eq("issue_id", issueId)
+      .contains("payload", { kind: "tenant_demand" })
+      .order("created_at", { ascending: false })
+      .limit(30),
   ]);
 
   if (issueRes.error || !issueRes.data) return null;
@@ -45,10 +64,23 @@ export async function loadPollState(
         }
       : null;
 
-  // sender_id -> 所选选项下标集合（多选可多个）
+  // 产权状态：一次批量读取，避免前端能改票数
+  const ownershipMap = await getOwnershipMap(admin, [
+    ...memberIds,
+    userId,
+    ...(voteRes.data ?? []).map((row) => row.sender_id as string),
+  ]);
+  const myOwnership: OwnershipStatus | null = ownershipMap.get(userId) ?? null;
+  const votingRight = votingRightOf(myOwnership);
+  const ownerMemberIds = [...memberIds].filter((memberId) =>
+    canVoteInBallot(ownershipMap.get(memberId))
+  );
+
+  // sender_id -> 所选选项下标集合（多选可多个）；租户票不计入
   const userVotes = new Map<string, Set<number>>();
   for (const row of voteRes.data ?? []) {
     const sender = row.sender_id as string;
+    if (!canVoteInBallot(ownershipMap.get(sender))) continue;
     const vp = (row.payload ?? {}) as { kind?: string; option_index?: number };
     if (typeof vp.option_index !== "number") continue;
     if (!userVotes.has(sender)) userVotes.set(sender, new Set());
@@ -62,7 +94,9 @@ export async function loadPollState(
   });
 
   const totalVoters = userVotes.size;
-  const myVotes = Array.from(userVotes.get(userId) ?? []).sort((a, b) => a - b);
+  const myVotes = canVoteInBallot(myOwnership)
+    ? Array.from(userVotes.get(userId) ?? []).sort((a, b) => a - b)
+    : [];
 
   let winner: number | null = null;
   if (results.length > 0) {
@@ -73,6 +107,22 @@ export async function loadPollState(
     }
   }
 
+  const demandRows = demandRes.data ?? [];
+  const tenantDemands: TenantDemandRecord[] = demandRows
+    .map((row) =>
+      normalizeTenantDemandPayload(
+        row.payload,
+        (row.body as string | null) ?? "",
+        row.id as string,
+        row.created_at as string
+      )
+    )
+    .filter((item): item is TenantDemandRecord => Boolean(item));
+  const myDemandRow = demandRows.find((row) => row.sender_id === userId);
+  const myDemand = myDemandRow
+    ? tenantDemands.find((item) => item.id === myDemandRow.id) ?? null
+    : null;
+
   return {
     issue_id: issueId,
     title: issue.title as string,
@@ -80,20 +130,20 @@ export async function loadPollState(
     results,
     my_votes: myVotes,
     total_voters: totalVoters,
+    owner_voter_count: totalVoters,
     member_count: memberIds.size,
+    owner_member_count: ownerMemberIds.length,
     closed: issue.current_stage === "CLOSED",
     closure_type: (issue.closure_type as string | null) ?? null,
     consensus_threshold: issue.consensus_threshold as number,
     is_host: issue.created_by === userId,
     is_member: memberIds.has(userId),
     winner_index: winner,
+    voting_role: myOwnership ?? "owner",
+    voting_right: votingRight,
+    can_vote: votingRight === "full",
+    tenant_demands: tenantDemands,
+    tenant_demand_count: tenantDemands.length,
+    my_demand: myDemand,
   };
-}
-
-/** 重新统计并判定最高票是否达到共识阈值，返回应写入的 closure_type */
-export function derivePollClosure(state: PollState): "closed_with_consensus" | "closed_without_consensus" {
-  if (state.winner_index === null || state.total_voters === 0) return "closed_without_consensus";
-  const top = state.results.find((r) => r.index === state.winner_index);
-  const share = top ? top.count / state.total_voters : 0;
-  return share >= state.consensus_threshold ? "closed_with_consensus" : "closed_without_consensus";
 }

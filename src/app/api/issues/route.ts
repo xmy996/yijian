@@ -19,6 +19,8 @@ import { getIssueScopeMap, getUserBuilding, setIssueScope } from "@/lib/server/g
 import { getCaseTemplate } from "@/lib/case-templates";
 import { getUserLocationAddress } from "@/lib/server/location-store";
 import { attachmentFromPayload } from "@/lib/attachments";
+import { declareEmergency } from "@/lib/server/emergency-store";
+import { emergencyNotice, emergencyReasonText } from "@/lib/emergency";
 
 export async function GET() {
   const supabase = await createClient();
@@ -171,6 +173,8 @@ export async function POST(request: Request) {
     scope?: unknown;
     buildings?: unknown;
     case_template_id?: unknown;
+    emergency?: unknown;
+    emergency_reason?: unknown;
   };
   try {
     body = await request.json();
@@ -228,7 +232,9 @@ export async function POST(request: Request) {
     };
   }
 
-  const initialStage = template === "quick_poll" ? "POSITIONING" : "DRAFT";
+  // 第六十阶段：紧急直通车——跳过常规塑形，直接进入决断表态
+  const emergency = body.emergency === true;
+  const initialStage = emergency || template === "quick_poll" ? "POSITIONING" : "DRAFT";
 
   const admin = createAdminClient();
   const { data: issue, error } = await admin
@@ -273,6 +279,34 @@ export async function POST(request: Request) {
   // 议题归属到发起人当前社区，保证多社区隔离
   const communityId = await getUserCommunity(admin, user.id);
   await setIssueCommunity(admin, issue.id, user.id, communityId);
+
+  if (emergency) {
+    const reason = emergencyReasonText(
+      typeof body.emergency_reason === "string" ? body.emergency_reason : (description ?? "")
+    );
+    await declareEmergency(admin, {
+      issueId: issue.id,
+      actorId: user.id,
+      communityId,
+      title,
+      reason,
+      building: null,
+    });
+    // 高优先级红点：通知中心会把 emergency_declared 标成紧急类型
+    await admin.from("room_messages").insert({
+      issue_id: issue.id,
+      sender_id: null,
+      message_type: "system",
+      body: emergencyNotice(title),
+      payload: {
+        kind: "emergency_declared",
+        host_ai: true,
+        author_name: "小议",
+        urgency: "critical",
+        reason,
+      },
+    });
+  }
 
   // 议题可见范围：全小区 / 指定楼栋
   await setIssueScope(admin, {

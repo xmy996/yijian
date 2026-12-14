@@ -25,6 +25,7 @@ export async function GET(request: Request) {
     !allowedHosts.has(target.host) ||
     !(
       target.pathname.startsWith("/issue/") ||
+      target.pathname.startsWith("/card/") ||
       target.pathname === "/" ||
       target.pathname === "/community" ||
       target.pathname === "/login"

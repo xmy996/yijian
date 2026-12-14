@@ -276,6 +276,7 @@ export async function saveUserLocation(
       street: fields.street,
       community_label: fields.community_label,
       buildings: [],
+      require_photo_evidence: false,
     });
   }
 

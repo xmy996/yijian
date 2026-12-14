@@ -6,9 +6,38 @@ import { checkMessagePolicy } from "@/lib/message-policy";
 import { maybeInterveneOnTension } from "@/lib/server/host-messages";
 import { isUserMuted } from "@/lib/server/moderation-store";
 import { toGuestMessage } from "@/lib/privacy-mask";
+import { resolveDisplayName } from "@/lib/privacy";
 
 /** 访客最多看最近 50 条，且不可继续下拉翻历史，避免整站被爬 */
 const GUEST_LIMIT = 50;
+
+/** 给消息补上真实发言人昵称：payload 里没有 author_name 时，从 profiles 回填 */
+async function attachAuthorNames(
+  admin: ReturnType<typeof createAdminClient>,
+  rows: Array<Record<string, unknown>>
+) {
+  const senderIds = [
+    ...new Set(rows.map((row) => row.sender_id).filter((value): value is string => typeof value === "string")),
+  ];
+  if (senderIds.length === 0) return rows;
+  const { data: profiles } = await admin.from("profiles").select("id, display_name").in("id", senderIds);
+  const nameMap = new Map(
+    (profiles ?? []).map((profile) => [
+      profile.id as string,
+      resolveDisplayName(profile.display_name as string | null, profile.id as string),
+    ])
+  );
+  return rows.map((row) => {
+    const payload = (row.payload ?? {}) as Record<string, unknown>;
+    if (payload.author_name === "小议" || payload.host_ai === true) return row;
+    const existing = typeof payload.author_name === "string" ? payload.author_name.trim() : "";
+    // 历史种子数据把作者写成了“议题成员”，同样按 profiles 回填真实昵称
+    if (existing && existing !== "议题成员") return row;
+    const senderId = typeof row.sender_id === "string" ? row.sender_id : null;
+    const name = (senderId ? nameMap.get(senderId) : null) ?? "一位邻居";
+    return { ...row, payload: { ...payload, author_name: name } };
+  });
+}
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -73,7 +102,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "MESSAGE_LOAD_FAILED", message: error.message }, { status: 500 });
   }
   const rows = (data ?? []).slice().reverse();
-  return NextResponse.json({ messages: rows, has_more: (data ?? []).length === limit });
+  const enriched = await attachAuthorNames(admin, rows as Array<Record<string, unknown>>);
+  return NextResponse.json({ messages: enriched, has_more: (data ?? []).length === limit });
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {

@@ -126,6 +126,7 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
     { href: "/", label: "首页" },
     { href: "/issues", label: "议见厅" },
     { href: "/community", label: "社区动态" },
+    { href: "/practices", label: "案例库" },
     { href: "/kb", label: "智库" },
     { href: "/me", label: "我的" },
   ];

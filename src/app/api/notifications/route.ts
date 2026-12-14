@@ -34,7 +34,7 @@ export async function GET() {
   ]);
 
   const issueIds = [...new Set((memberships ?? []).map((row) => row.issue_id as string))];
-  const [messagesResult, reconsiderResult] = await Promise.all([
+  const [messagesResult, reconsiderResult, wishResult] = await Promise.all([
     issueIds.length
       ? admin
           .from("room_messages")
@@ -54,6 +54,14 @@ export async function GET() {
           .order("created_at", { ascending: false })
           .limit(50)
       : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+    admin
+      .from("audit_logs")
+      .select("id, action, metadata, created_at")
+      .in("action", ["micro_wish_match", "micro_wish_helped_notice"])
+      .eq("target_id", user.id)
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(30),
   ]);
 
   const readIds = (readRows ?? [])
@@ -70,6 +78,21 @@ export async function GET() {
     reconsiderations: ((reconsiderResult.data ?? []) as Array<{ id: string; target_id: string; created_at: string }>)
       .filter((row) => row.target_id)
       .map((row) => ({ id: row.id, issue_id: row.target_id, created_at: row.created_at })),
+    microWishes: ((wishResult.data ?? []) as Array<{
+      id: string;
+      action: string;
+      metadata: unknown;
+      created_at: string;
+    }>).map((row) => {
+      const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+      return {
+        id: row.id,
+        title: typeof metadata.post_title === "string" ? metadata.post_title : "邻里互助",
+        author_name: typeof metadata.author_name === "string" ? metadata.author_name : "邻居",
+        helper_name: row.action === "micro_wish_helped_notice" ? String(metadata.helper_name ?? "一位邻居") : null,
+        created_at: row.created_at,
+      };
+    }),
     readIds,
   });
 

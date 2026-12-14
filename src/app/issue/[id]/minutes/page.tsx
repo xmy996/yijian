@@ -63,6 +63,8 @@ interface MinutesData {
     review_plan: string;
   } | null;
   minority_opinions: MinorityOpinion[];
+  tenant_demand_statement?: string;
+  tenant_demands?: Array<{ id: string; option: string | null; demand: string | null; at: string }>;
   pause_report: { trigger_reason: string; missing_info: string | null; created_at: string } | null;
   tasks: TaskRow[];
 }
@@ -195,6 +197,10 @@ export default function MinutesPage() {
     void fetch(`/api/issues/${issueId}/minutes`)
       .then(async (response) => {
         if (response.status === 401) throw new Error("请先登录后再查看议事纪要。");
+        if (response.status === 409) {
+          const blocked = (await response.json()) as { message?: string };
+          throw new Error(blocked.message ?? "⚠️ 方案存在程序违规风险，红头纪要已暂停导出。");
+        }
         if (!response.ok) throw new Error("议事纪要加载失败。");
         return (await response.json()) as MinutesData;
       })
@@ -433,6 +439,24 @@ export default function MinutesPage() {
                 </p>
               ) : (
                 <p className="mt-1 indent-8">本议题仍在协商中，尚未形成最终共识。</p>
+              )}
+              {data.tenant_demand_statement && (
+                <div data-testid="minutes-tenant-statement" className="mt-2 rounded border border-amber-300 bg-amber-50/60 px-3 py-2 text-[12px] leading-6 text-amber-950">
+                  <p>附：{data.tenant_demand_statement}</p>
+                  {(data.tenant_demands ?? []).length > 0 && (
+                    <ul className="mt-1 space-y-0.5">
+                      {(data.tenant_demands ?? []).map((item, index) => (
+                        <li key={item.id}>
+                          （{index + 1}）{item.option ? `倾向「${item.option}」：` : ""}
+                          {item.demand ?? "（未补充文字）"}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="mt-1 text-[11px] text-amber-800/70">
+                    租户诉求按原样留存，不计入业主表决票数，也不因结论变化而删除。
+                  </p>
+                </div>
               )}
             </div>
 

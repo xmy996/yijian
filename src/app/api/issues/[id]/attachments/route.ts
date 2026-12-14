@@ -4,6 +4,7 @@ import { loadIssueContext } from "@/lib/server/issue-context";
 import { checkMessagePolicy } from "@/lib/message-policy";
 import { isUserMuted } from "@/lib/server/moderation-store";
 import { maybeInterveneOnTension } from "@/lib/server/host-messages";
+import { analyzeRoomPhoto } from "@/lib/server/photo-intake";
 import {
   extensionForMime,
   maxBytesForKind,
@@ -154,5 +155,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     (context.issue.created_by as string | null) ?? null
   );
 
-  return NextResponse.json({ message, host_message: hostMessage }, { status: 201 });
+  // 第五十八阶段：拍照即报事——图片自动识别，由小议发一张“要不要建议题”的识别卡
+  let photoMessage: Record<string, unknown> | null = null;
+  if (kind === "image") {
+    try {
+      const analyzed = await analyzeRoomPhoto(admin, {
+        issueId: id,
+        hostId: (context.issue.created_by as string | null) ?? context.userId,
+        communityId: context.communityId,
+        storagePath,
+        attachmentMessageId: message.id as string,
+        caption,
+      });
+      photoMessage = analyzed.message;
+    } catch {
+      photoMessage = null;
+    }
+  }
+
+  return NextResponse.json({ message, host_message: hostMessage, photo_message: photoMessage }, { status: 201 });
 }

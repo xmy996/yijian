@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
 import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
+import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
 import { TEMPLATE_OPTIONS, type IssueListItem } from "@/lib/app-options";
 import type { IssueStage } from "@/lib/stage-machine";
 import { BUILDING_OPTIONS, scopeLabel } from "@/lib/grid";
@@ -156,6 +157,8 @@ export default function IssuesPage() {
   const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
   const [pollMulti, setPollMulti] = useState(false);
   const [budget, setBudget] = useState("");
+  // 第六十阶段：紧急直通车
+  const [emergency, setEmergency] = useState(false);
   const [scope, setScope] = useState<"community" | "building">("community");
   const [buildings, setBuildings] = useState<string[]>([]);
   const [templateBusy, setTemplateBusy] = useState<string | null>(null);
@@ -204,6 +207,13 @@ export default function IssuesPage() {
     if (params.get("new") === "1") setOpen(true);
     const incoming = params.get("filter");
     if (incoming === "pending" || incoming === "closed") setFilter(incoming);
+  }, []);
+
+  // 全局向导在广场页说“教我发起”时，不跳页直接打开发起弹窗
+  useEffect(() => {
+    const handler = () => setOpen(true);
+    window.addEventListener("yijian:open-create", handler);
+    return () => window.removeEventListener("yijian:open-create", handler);
   }, []);
 
   // 用户修改标题/描述/预算后，旧的冲突结论失效
@@ -306,6 +316,10 @@ export default function IssuesPage() {
       } else {
         const budgetValue = Number(budget);
         if (Number.isFinite(budgetValue) && budgetValue > 0) payloadBody.budget = Math.round(budgetValue);
+        if (emergency) {
+          payloadBody.emergency = true;
+          payloadBody.emergency_reason = description;
+        }
       }
       const response = await fetch("/api/issues", {
         method: "POST",
@@ -706,6 +720,32 @@ export default function IssuesPage() {
             </label>
 
             {!isPoll && (
+              <>
+                <label className="mt-3 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                  <input
+                    type="checkbox"
+                    data-testid="emergency-toggle"
+                    checked={emergency}
+                    onChange={(event) => setEmergency(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-rose-600"
+                  />
+                  <span>
+                    <span className="block text-xs font-medium text-rose-900">🚨 紧急直通车</span>
+                    <span className="mt-0.5 block text-[11px] leading-5 text-rose-900/70">
+                      爆管、电梯困人、火灾隐患等极端情况：跳过塑形与立场阶段，直接进入紧急决断。
+                      业主选择【紧急同意】或【要求复核】，超过 30% 业主同意后自动归档应急预案，可先处置后补流程。
+                    </span>
+                  </span>
+                </label>
+                {emergency && (
+                  <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-[11px] leading-5 text-rose-900">
+                    会向全小区推送高优先级红点通知。请在上方“议题说明”里写清现场情况与风险，系统会把它作为紧急事由留档。
+                  </p>
+                )}
+              </>
+            )}
+
+            {!isPoll && (
               <label className="mt-3 block text-xs text-black/55">
                 预算上限（元，可选）
                 <input
@@ -785,13 +825,15 @@ export default function IssuesPage() {
             ) : (
               <label className="mt-3 block text-xs text-black/55">
                 简要描述（可选）
-                <textarea
-                  value={description}
-                  onChange={(event) => setDescription(event.target.value)}
-                  rows={3}
-                  placeholder="一句话说明争议点，例如：地面车位固定还是轮换，老住户和新车主怎么分。"
-                  className="mt-1 w-full rounded-lg border border-orange-100 px-3 py-2 text-sm outline-none focus:border-orange-400"
-                />
+                <CompanionTextareaGuide scene="issue" placement="top" className="mt-1">
+                  <textarea
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                    rows={3}
+                    placeholder="一句话说明争议点，例如：地面车位固定还是轮换，老住户和新车主怎么分。"
+                    className="w-full rounded-lg border border-orange-100 px-3 py-2 text-sm outline-none focus:border-orange-400"
+                  />
+                </CompanionTextareaGuide>
               </label>
             )}
 

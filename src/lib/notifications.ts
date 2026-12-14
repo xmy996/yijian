@@ -41,11 +41,20 @@ export interface NotificationReconsiderRow {
   created_at: string;
 }
 
+export interface NotificationWishRow {
+  id: string;
+  title: string;
+  author_name: string;
+  helper_name: string | null;
+  created_at: string;
+}
+
 export interface NotificationBuildInput {
   userId: string;
   messages: NotificationMessageRow[];
   tasks: NotificationTaskRow[];
   reconsiderations: NotificationReconsiderRow[];
+  microWishes?: NotificationWishRow[];
   readIds: string[];
   maxItems?: number;
 }
@@ -56,6 +65,11 @@ const MESSAGE_TITLES: Record<string, { type: NotificationType; title: string }> 
   poll_definition: { type: "vote", title: "议题即将表决，请留意截止时间" },
   announcement: { type: "update", title: "主持人发布了新公告" },
   nudge: { type: "update", title: "居委会提醒大家回到议题" },
+  // 第六十阶段：紧急直通车与采买、红线扫描必须进通知中心
+  emergency_declared: { type: "vote", title: "🚨 紧急议题：请立即表态" },
+  emergency_archived: { type: "update", title: "应急预案已归档，可先处置后补流程" },
+  procurement_compare: { type: "update", title: "阳光采买：报价对比卡已更新" },
+  redline_warning: { type: "update", title: "⚠️ 方案存在程序违规风险" },
 };
 
 function text(value: unknown): string {
@@ -129,6 +143,22 @@ export function buildNotifications(input: NotificationBuildInput): {
     });
   }
 
+  for (const wish of input.microWishes ?? []) {
+    const id = `wish:${wish.id}`;
+    items.push({
+      id,
+      type: "update",
+      title: wish.helper_name ? `${wish.helper_name} 已经搭了把手` : "同楼栋的邻居需要搭把手",
+      body: wish.helper_name
+        ? `“${wish.title}”已有人响应，记得当面说声谢谢。`
+        : `${wish.author_name} 发了“${wish.title}”，就在您这栋楼，愿意去看看吗？`,
+      href: "/community#mutual-aid",
+      issue_id: "",
+      created_at: wish.created_at,
+      unread: !readSet.has(id),
+    });
+  }
+
   const deduped = Array.from(new Map(items.map((item) => [item.id, item])).values())
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
     .slice(0, input.maxItems ?? 30);
@@ -141,5 +171,5 @@ export function buildNotifications(input: NotificationBuildInput): {
 
 /** 通知 id 白名单，避免把任意字符串写进审计表 */
 export function isValidNotificationId(value: string): boolean {
-  return /^(msg|task|reco):[0-9a-fA-F-]{8,40}$/.test(value);
+  return /^(msg|task|reco|wish):[0-9a-fA-F-]{8,40}$/.test(value);
 }

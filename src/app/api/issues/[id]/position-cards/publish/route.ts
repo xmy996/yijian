@@ -7,6 +7,8 @@ import { summarizeMeeting } from "@/lib/server/host-messages";
 import { isUserMuted } from "@/lib/server/moderation-store";
 import { getLatestDelegationRecords } from "@/lib/server/delegation-store";
 import { canRepresent } from "@/lib/delegation";
+import { getCommunitySettings } from "@/lib/server/community-store";
+import { evaluateEvidenceGate, isPhotoEvidenceRequired } from "@/lib/photo-evidence";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -93,6 +95,30 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   });
   if (!publishable.ok) {
     return NextResponse.json({ error: publishable.code, message: publishable.message }, { status: publishable.status });
+  }
+
+  // 第五十八阶段：验真模式——公共维修议题开启后，没有现场照片不能发布立场卡
+  const communitySettings = await getCommunitySettings(admin, context.communityId);
+  if (isPhotoEvidenceRequired(communitySettings, context.issue.template_type)) {
+    const { data: photoRows } = await admin
+      .from("room_messages")
+      .select("payload")
+      .eq("issue_id", id)
+      .eq("sender_id", context.userId)
+      .eq("message_type", "attachment")
+      .order("created_at", { ascending: false })
+      .limit(30);
+    const hasPhoto = (photoRows ?? []).some((row) => {
+      const attachment = (row.payload as Record<string, unknown> | null)?.attachment;
+      return (
+        Boolean(attachment && typeof attachment === "object") &&
+        (attachment as Record<string, unknown>).kind === "image"
+      );
+    });
+    const gate = evaluateEvidenceGate({ required: true, hasPhoto });
+    if (!gate.ok) {
+      return NextResponse.json({ error: gate.code, message: gate.message }, { status: 403 });
+    }
   }
 
   if (context.issue.current_stage !== "POSITIONING") {

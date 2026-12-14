@@ -1,5 +1,7 @@
 import { AppNav } from "@/components/app-nav";
 import { ConsensusCardPanel } from "@/components/console/consensus-card-panel";
+import { ProcurementPanel } from "@/components/console/procurement-panel";
+import { OfflineSessionPanel } from "@/components/console/offline-session-panel";
 import { DivergencePartyBars } from "@/components/room/divergence-bars";
 import { createClient } from "@/lib/supabase/server";
 import { buildFramingSummary, type DivergenceNode, type DivergenceType } from "@/lib/agents/framing";
@@ -94,6 +96,13 @@ export default async function IssueConsolePage({ params }: { params: Promise<{ i
           <a href={`/issue/${id}/room`} className="rounded-lg border border-orange-200 px-3 py-1.5 text-xs">
             返回议见厅
           </a>
+          <a
+            href={`/console/issue/${id}/compliance`}
+            data-testid="compliance-report-entry"
+            className="rounded-lg border border-stone-800 bg-stone-900 px-3 py-1.5 text-xs text-white"
+          >
+            《决策合规溯源报告》
+          </a>
           {issue?.current_stage === "CLOSED" && issue?.template_type === "behavior_norms" && (
             <a
               href={`/console/issue/${id}/covenant`}
@@ -115,6 +124,10 @@ export default async function IssueConsolePage({ params }: { params: Promise<{ i
             <ConsensusCardPanel issueId={id} />
           </div>
         )}
+
+        <ProcurementPanel issueId={id} />
+
+        <OfflineSessionPanel issueId={id} />
 
         <section className="mt-6">
           <h2 className="text-sm font-medium">分歧地图</h2>

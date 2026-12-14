@@ -1,4 +1,5 @@
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { resolveDisplayName } from "@/lib/privacy";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -142,7 +143,7 @@ export async function decideJoinRequest(
       issue_id: issueId,
       sender_id: request.actor_id,
       message_type: "system",
-      body: `${displayName} 已通过审批加入议题。`,
+      body: `『${resolveDisplayName(displayName, request.actor_id as string)}』加入了议题。`,
     });
   }
 

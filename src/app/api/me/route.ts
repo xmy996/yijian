@@ -8,6 +8,9 @@ import {
 } from "@/lib/server/community-store";
 import { BUILDING_OPTIONS } from "@/lib/grid";
 import { getUserBuilding, setUserBuilding } from "@/lib/server/grid-store";
+import { getUserOwnership, setUserOwnership } from "@/lib/server/ownership-store";
+import { normalizeOwnership, ownershipLabel } from "@/lib/ownership";
+import { computeContribution } from "@/lib/server/contribution";
 
 function stringArray(value: unknown, maxItems: number) {
   if (!Array.isArray(value)) return null;
@@ -35,6 +38,7 @@ export async function GET() {
     { data: negotiation, error: negotiationError },
     building,
     communityId,
+    ownershipStatus,
     { data: memberships },
   ] = await Promise.all([
     admin.from("profiles").select("display_name").eq("id", user.id).maybeSingle(),
@@ -45,6 +49,7 @@ export async function GET() {
       .maybeSingle(),
     getUserBuilding(admin, user.id),
     getUserCommunity(admin, user.id),
+    getUserOwnership(admin, user.id),
     admin.from("issue_members").select("issue_id").eq("user_id", user.id),
   ]);
   const error = profileError ?? negotiationError;
@@ -98,56 +103,13 @@ export async function GET() {
     };
   }
 
-  // 我的印记：发起数 / 参与表决数 / 被采纳的立场卡数 / 社区贡献值
-  const [
-    { count: initiatedCount },
-    { data: evaluationRows },
-    { data: stanceRows },
-    { data: myCards },
-    { data: thresholdRows },
-  ] = await Promise.all([
-    admin.from("issues").select("id", { count: "exact", head: true }).eq("created_by", user.id),
-    admin.from("bundle_evaluations").select("id").eq("user_id", user.id),
-    admin
-      .from("room_messages")
-      .select("payload")
-      .eq("sender_id", user.id)
-      .eq("message_type", "position_card")
-      .limit(2000),
-    admin.from("position_cards").select("id").eq("user_id", user.id).eq("status", "published"),
-    admin
-      .from("audit_logs")
-      .select("target_id, metadata")
-      .eq("action", "consensus_threshold_checked")
-      .eq("target_type", "proposal_bundle")
-      .limit(2000),
-  ]);
-
-  const quickStanceCount = (stanceRows ?? []).filter(
-    (row) => (row.payload as Record<string, unknown> | null)?.quick_stance === true
-  ).length;
-  const votes = (evaluationRows?.length ?? 0) + quickStanceCount;
-
-  const adoptedBundleIds = (thresholdRows ?? [])
-    .filter((row) => ((row.metadata ?? {}) as Record<string, unknown>).applied === true)
-    .map((row) => row.target_id as string);
-  const ownedCardIds = new Set((myCards ?? []).map((row) => row.id as string));
-  const { data: adoptedBundles } = adoptedBundleIds.length
-    ? await admin.from("proposal_bundles").select("id, satisfies").in("id", adoptedBundleIds)
-    : { data: [] as Array<{ id: string; satisfies: unknown }> };
-  const adoptedCardIds = new Set<string>();
-  for (const bundle of adoptedBundles ?? []) {
-    const satisfies = Array.isArray(bundle.satisfies) ? bundle.satisfies : [];
-    for (const raw of satisfies) {
-      const cardId = (raw as Record<string, unknown> | null)?.card_id;
-      if (typeof cardId === "string" && ownedCardIds.has(cardId)) adoptedCardIds.add(cardId);
-    }
-  }
-
-  const initiated = initiatedCount ?? 0;
-  const adoptedCards = adoptedCardIds.size;
-  // 贡献值只统计真实发生的行为，不虚构名额或排名
-  const points = initiated * 5 + (myCards?.length ?? 0) * 5 + adoptedCards * 10 + votes * 2;
+  // 我的印记：统一走贡献值计算入口，保证「我的」页与积分商城口径一致
+  const {
+    initiated,
+    votes,
+    adopted_cards: adoptedCards,
+    points,
+  } = await computeContribution(admin, user.id);
   const identityTags: string[] = [];
   if (adoptedCards > 0) identityTags.push("方案促成者");
   if (initiated > 0) identityTags.push("议题发起人");
@@ -163,6 +125,8 @@ export async function GET() {
       expression_style: negotiation?.expression_style ?? "facts_first",
       proxy_signal_enabled: negotiation?.proxy_signal_enabled ?? false,
       building,
+      ownership: ownershipStatus,
+      ownership_label: ownershipLabel(ownershipStatus),
     },
     archive,
     stats: { initiated, votes, adopted_cards: adoptedCards, points },
@@ -205,6 +169,12 @@ export async function PUT(request: Request) {
   if (building && !(BUILDING_OPTIONS as readonly string[]).includes(building)) {
     return NextResponse.json({ error: "INVALID_BUILDING" }, { status: 400 });
   }
+  // 第五十九阶段：产权状态只接受三选一；显式传入非法值直接拒绝，不做“猜一个”
+  const ownershipInput = body.ownership;
+  if (ownershipInput !== undefined && normalizeOwnership(ownershipInput) === null) {
+    return NextResponse.json({ error: "INVALID_OWNERSHIP" }, { status: 400 });
+  }
+  const ownership = normalizeOwnership(ownershipInput);
 
   const admin = createAdminClient();
   const { error } = await admin.from("negotiation_profiles").upsert({
@@ -228,6 +198,17 @@ export async function PUT(request: Request) {
     }
   }
 
+  if (ownership) {
+    try {
+      await setUserOwnership(admin, user.id, ownership);
+    } catch (reason) {
+      return NextResponse.json(
+        { error: reason instanceof Error ? reason.message : "OWNERSHIP_SAVE_FAILED" },
+        { status: 400 }
+      );
+    }
+  }
+
   await admin.from("audit_logs").insert({
     actor_id: user.id,
     action: "negotiation_profile_updated",
@@ -236,7 +217,8 @@ export async function PUT(request: Request) {
     metadata: {
       proxy_signal_enabled: body.proxy_signal_enabled,
       ...(building !== undefined ? { building } : {}),
+      ...(ownership ? { ownership } : {}),
     },
   });
-  return NextResponse.json({ saved: true, building: building ?? null });
+  return NextResponse.json({ saved: true, building: building ?? null, ownership: ownership ?? null });
 }

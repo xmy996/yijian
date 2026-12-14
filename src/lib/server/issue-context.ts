@@ -6,7 +6,13 @@ import { resolveCommunityForIssue } from "@/lib/server/community-store";
 
 export interface IssueContext {
   userId: string;
-  issue: { id: string; current_stage: IssueStage; created_by: string | null; consensus_threshold: number };
+  issue: {
+    id: string;
+    current_stage: IssueStage;
+    created_by: string | null;
+    consensus_threshold: number;
+    template_type: string;
+  };
   isMember: boolean;
   isHost: boolean;
   role: UserRole;
@@ -28,7 +34,7 @@ export async function loadIssueContext(issueId: string): Promise<IssueContext | 
   const [{ data: issue }, { data: membership }, { data: profile }] = await Promise.all([
     admin
       .from("issues")
-      .select("id, current_stage, created_by, consensus_threshold")
+      .select("id, current_stage, created_by, consensus_threshold, template_type")
       .eq("id", issueId)
       .maybeSingle(),
     admin.from("issue_members").select("user_id").eq("issue_id", issueId).eq("user_id", user.id).maybeSingle(),

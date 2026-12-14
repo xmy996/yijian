@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
 import { AvatarFigure } from "@/components/avatar";
+import { CommunityMilestoneWall } from "@/components/community-milestone-wall";
 import { Skeleton } from "@/components/ui/skeleton";
 import { avatarFromSeed } from "@/lib/avatar";
+import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
 
 interface CommunityHero {
   id: string;
@@ -78,15 +80,32 @@ interface CommunityPost {
   title: string | null;
   body: string;
   image_url: string | null;
+  author_id: string | null;
   author_name: string;
   author_role: string | null;
   created_at: string;
+}
+
+interface IdeaItem {
+  id: string;
+  title: string;
+  body: string;
+  author_id: string;
+  author_name: string;
+  created_at: string;
+  likes: number;
+  liked: boolean;
+  threshold: number;
+  upgraded_issue_id: string | null;
+  can_upgrade: boolean;
 }
 
 interface FeedPayload {
   community_name: string;
   logged_in: boolean;
   can_publish_announcement: boolean;
+  user_id?: string | null;
+  helped_post_ids?: string[];
   posts: CommunityPost[];
   setup_required?: boolean;
 }
@@ -132,13 +151,33 @@ export default function CommunityPage() {
   const [composeBusy, setComposeBusy] = useState(false);
   const [composeNotice, setComposeNotice] = useState<string | null>(null);
   const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
+  const [helpedIds, setHelpedIds] = useState<Set<string>>(new Set());
+  const [helpBusy, setHelpBusy] = useState<string | null>(null);
+  const [helpNotice, setHelpNotice] = useState<string | null>(null);
+
+  // 第五十六阶段：金点子规则共创（复用 audit_logs，不新增表）
+  const [ideas, setIdeas] = useState<IdeaItem[]>([]);
+  const [ideaLoading, setIdeaLoading] = useState(true);
+  const [ideaComposeOpen, setIdeaComposeOpen] = useState(false);
+  const [ideaTitle, setIdeaTitle] = useState("");
+  const [ideaBody, setIdeaBody] = useState("");
+  const [ideaBusy, setIdeaBusy] = useState(false);
+  const [ideaNotice, setIdeaNotice] = useState<string | null>(null);
+  const [ideaCanPost, setIdeaCanPost] = useState(false);
+  const [ideaCanManage, setIdeaCanManage] = useState(false);
+  const [viewerId, setViewerId] = useState<string | null>(null);
+  const [ideaThreshold, setIdeaThreshold] = useState(10);
+  const [ideaLikeBusy, setIdeaLikeBusy] = useState<string[]>([]);
 
   useEffect(() => {
     let active = true;
     void fetch("/api/community/posts", { cache: "no-store" })
       .then(async (response) => (response.ok ? ((await response.json()) as FeedPayload) : null))
       .then((payload) => {
-        if (active && payload) setFeed(payload);
+        if (active && payload) {
+          setFeed(payload);
+          setHelpedIds(new Set(payload.helped_post_ids ?? []));
+        }
       })
       .catch(() => undefined)
       .finally(() => {
@@ -183,8 +222,150 @@ export default function CommunityPage() {
     }
   }
 
-  function renderCompose(kind: "announcement" | "mutual_aid") {
-    return (
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/community/ideas", { cache: "no-store" })
+      .then(async (response) => (response.ok ? await response.json() : null))
+      .then((payload: {
+        ideas?: IdeaItem[];
+        threshold?: number;
+        can_post?: boolean;
+        can_manage?: boolean;
+        user_id?: string | null;
+      } | null) => {
+        if (!active || !payload) return;
+        setIdeas(payload.ideas ?? []);
+        setIdeaThreshold(payload.threshold ?? 10);
+        setIdeaCanPost(Boolean(payload.can_post));
+        setIdeaCanManage(Boolean(payload.can_manage));
+        setViewerId(payload.user_id ?? null);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setIdeaLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function submitIdea() {
+    if (ideaBusy) return;
+    if (ideaTitle.trim().length < 4) {
+      setIdeaNotice("标题至少写 4 个字，比如「宠物牵绳规则改进」");
+      return;
+    }
+    if (ideaBody.trim().length < 5) {
+      setIdeaNotice("再多说一句：这条规则现在哪里不方便？");
+      return;
+    }
+    setIdeaBusy(true);
+    setIdeaNotice(null);
+    try {
+      const response = await fetch("/api/community/ideas", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: ideaTitle, body: ideaBody }),
+      });
+      const payload = (await response.json()) as { idea?: IdeaItem; message?: string };
+      if (!response.ok || !payload.idea) {
+        setIdeaNotice(payload.message ?? "发布失败，稍后再试");
+        return;
+      }
+      setIdeas((prev) => [payload.idea as IdeaItem, ...prev]);
+      setIdeaComposeOpen(false);
+      setIdeaTitle("");
+      setIdeaBody("");
+    } catch {
+      setIdeaNotice("网络异常，稍后再试");
+    } finally {
+      setIdeaBusy(false);
+    }
+  }
+
+  async function toggleIdeaLike(idea: IdeaItem) {
+    if (ideaLikeBusy.includes(idea.id)) return;
+    setIdeaNotice(null);
+    const nextLiked = !idea.liked;
+    setIdeaLikeBusy((prev) => [...prev, idea.id]);
+    // 先乐观更新，服务端慢时也不会让用户以为没点上
+    setIdeas((prev) =>
+      prev.map((item) =>
+        item.id === idea.id
+          ? { ...item, liked: nextLiked, likes: Math.max(0, item.likes + (nextLiked ? 1 : -1)) }
+          : item
+      )
+    );
+    try {
+      const response = await fetch(`/api/community/ideas/${idea.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: nextLiked ? "like" : "unlike" }),
+      });
+      const payload = (await response.json()) as { idea?: IdeaItem; message?: string };
+      if (!response.ok || !payload.idea) {
+        throw new Error(payload.message ?? "操作失败，稍后再试");
+      }
+      setIdeas((prev) => prev.map((item) => (item.id === idea.id ? (payload.idea as IdeaItem) : item)));
+    } catch (reason) {
+      setIdeas((prev) =>
+        prev.map((item) =>
+          item.id === idea.id
+            ? { ...item, liked: idea.liked, likes: idea.likes }
+            : item
+        )
+      );
+      setIdeaNotice(reason instanceof Error ? reason.message : "网络异常，稍后再试");
+    } finally {
+      setIdeaLikeBusy((prev) => prev.filter((id) => id !== idea.id));
+    }
+  }
+
+  async function upgradeIdea(idea: IdeaItem) {
+    setIdeaNotice(null);
+    try {
+      const response = await fetch(`/api/community/ideas/${idea.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "upgrade" }),
+      });
+      const payload = (await response.json()) as {
+        idea?: IdeaItem;
+        issue_id?: string;
+        message?: string;
+      };
+      if (!response.ok || !payload.idea) {
+        setIdeaNotice(payload.message ?? "升级失败，稍后再试");
+        return;
+      }
+      setIdeas((prev) => prev.map((item) => (item.id === idea.id ? (payload.idea as IdeaItem) : item)));
+      setIdeaNotice("已升级为正式议题，去议见厅把规则谈拢。");
+    } catch {
+      setIdeaNotice("网络异常，稍后再试");
+    }
+  }
+
+  async function helpNeighbor(post: CommunityPost) {
+    if (helpBusy) return;
+    setHelpBusy(post.id);
+    setHelpNotice(null);
+    try {
+      const response = await fetch(`/api/community/posts/${post.id}/help`, { method: "POST" });
+      const payload = (await response.json()) as { ok?: boolean; warmth_points?: number; message?: string };
+      if (!response.ok) {
+        setHelpNotice(payload.message ?? "暂时没接上，稍后再试");
+        return;
+      }
+      setHelpedIds((prev) => new Set(prev).add(post.id));
+      setHelpNotice(`已记录。您和 ${post.author_name} 都会获得社区温度积分，记得当面交接。`);
+    } catch {
+      setHelpNotice("网络异常，稍后再试");
+    } finally {
+      setHelpBusy(null);
+    }
+  }
+
+  function renderCompose(kind: "announcement" | "mutual_aid") {    return (
       <div className="mt-3 rounded-2xl bg-white/95 p-4 shadow-sm">
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-medium text-stone-600">
@@ -208,18 +389,20 @@ export default function CommunityPage() {
           placeholder={kind === "announcement" ? "标题（选填，如：本周六停水通知）" : "标题（选填，如：周末楼下羽毛球局）"}
           className="mt-2 w-full rounded-xl bg-gray-50 px-3 py-2 text-sm outline-none placeholder:text-gray-400"
         />
-        <textarea
-          value={composeBody}
-          onChange={(event) => setComposeBody(event.target.value)}
-          rows={3}
-          maxLength={300}
-          placeholder={
-            kind === "announcement"
-              ? "例如：本周六 9:00—15:00 清洗水箱，请提前储水。"
-              : "例如：谁家有多余的退烧药？孩子半夜发烧，先谢过邻居。"
-          }
-          className="mt-2 w-full rounded-xl bg-gray-50 px-3 py-2 text-sm outline-none placeholder:text-gray-400"
-        />
+        <CompanionTextareaGuide scene={kind === "announcement" ? "community_announcement" : "mutual_aid"} className="mt-2">
+          <textarea
+            value={composeBody}
+            onChange={(event) => setComposeBody(event.target.value)}
+            rows={3}
+            maxLength={300}
+            placeholder={
+              kind === "announcement"
+                ? "例如：本周六 9:00—15:00 清洗水箱，请提前储水。"
+                : "例如：谁家有多余的退烧药？孩子半夜发烧，先谢过邻居。"
+            }
+            className="w-full rounded-xl bg-gray-50 px-3 py-2 text-sm outline-none placeholder:text-gray-400"
+          />
+        </CompanionTextareaGuide>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <label className="cursor-pointer rounded-full bg-gray-50 px-3 py-1.5 text-xs text-stone-600">
             {composeImage ? `已选：${composeImage.name}` : "配一张图（选填）"}
@@ -273,6 +456,27 @@ export default function CommunityPage() {
             </div>
             {post.title && <p className="mt-2 text-sm font-semibold text-stone-800">{post.title}</p>}
             <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-stone-700">{post.body}</p>
+            {post.kind === "mutual_aid" && feed?.logged_in && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {post.author_id === feed.user_id ? (
+                  <span className="text-[11px] text-stone-400">这是您发的求助，AI 已在后台找同楼栋的邻居</span>
+                ) : helpedIds.has(post.id) ? (
+                  <span className="rounded-full bg-teal-50 px-3 py-1 text-[11px] text-teal-800">
+                    您已接下这件事 · 温度积分 +5
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid={`mutual-help-${post.id}`}
+                    onClick={() => void helpNeighbor(post)}
+                    disabled={helpBusy === post.id}
+                    className="rounded-full border border-teal-200 bg-white px-3 py-1 text-[11px] font-medium text-teal-800 transition hover:bg-teal-50 disabled:opacity-50"
+                  >
+                    {helpBusy === post.id ? "正在记录…" : "我来搭把手"}
+                  </button>
+                )}
+              </div>
+            )}
             {post.image_url && (
               <button
                 type="button"
@@ -368,8 +572,162 @@ export default function CommunityPage() {
               )}
             </div>
             {composeKind === "mutual_aid" && renderCompose("mutual_aid")}
+            {helpNotice && (
+              <p data-testid="mutual-help-notice" className="mt-2 rounded-xl bg-teal-50 px-3 py-2 text-[11px] leading-5 text-teal-900">
+                {helpNotice}
+              </p>
+            )}
             {renderPosts("mutual_aid")}
           </div>
+        </section>
+
+        <section
+          data-testid="community-ideas"
+          className="no-print mt-5 rounded-3xl border border-orange-100 bg-gradient-to-br from-white via-orange-50/40 to-teal-50/40 p-5 shadow-sm"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold">金点子 · 规则共创</h2>
+              <p className="mt-0.5 text-xs leading-5 text-stone-500">
+                觉得哪条社区规则不方便？写下来。超过 {ideaThreshold} 位邻居点赞，就能一键升级成正式议题。
+              </p>
+            </div>
+            {ideaCanPost && (
+              <button
+                type="button"
+                data-testid="idea-compose-open"
+                onClick={() => {
+                  setIdeaComposeOpen((open) => !open);
+                  setIdeaNotice(null);
+                }}
+                className="shrink-0 rounded-full bg-[#0D9488] px-3 py-1.5 text-xs font-medium text-white transition hover:-translate-y-0.5 hover:bg-teal-700"
+              >
+                + 提个金点子
+              </button>
+            )}
+          </div>
+
+          {ideaComposeOpen && (
+            <div className="mt-3 rounded-2xl bg-white/95 p-4 shadow-sm">
+              <input
+                value={ideaTitle}
+                onChange={(event) => setIdeaTitle(event.target.value)}
+                maxLength={40}
+                placeholder="标题（如：宠物牵绳时间能不能放宽到 21 点）"
+                className="w-full rounded-xl bg-gray-50 px-3 py-2 text-sm outline-none placeholder:text-gray-400"
+              />
+              <textarea
+                value={ideaBody}
+                onChange={(event) => setIdeaBody(event.target.value)}
+                rows={3}
+                maxLength={200}
+                placeholder="说说现在卡在哪、你希望怎么改。越具体，越容易被邻居接住。"
+                className="mt-2 w-full rounded-xl bg-gray-50 px-3 py-2 text-sm outline-none placeholder:text-gray-400"
+              />
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-stone-400">{ideaBody.length}/200</span>
+                <button
+                  type="button"
+                  data-testid="idea-submit"
+                  onClick={() => void submitIdea()}
+                  disabled={ideaBusy}
+                  className="rounded-full bg-[#FF7A45] px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  {ideaBusy ? "发布中…" : "发布点子"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {ideaNotice && (
+            <p data-testid="idea-notice" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {ideaNotice}
+            </p>
+          )}
+
+          {ideaLoading ? (
+            <div className="mt-3 space-y-2">
+              <Skeleton className="h-20 w-full rounded-2xl" />
+              <Skeleton className="h-20 w-full rounded-2xl" />
+            </div>
+          ) : ideas.length === 0 ? (
+            <p className="mt-3 rounded-2xl border border-dashed border-orange-200 bg-white/60 p-4 text-sm leading-6 text-stone-500">
+              还没有金点子。第一条不用很完美，只要说出你每天真正遇到的那点不方便。
+            </p>
+          ) : (
+            <ul className="mt-3 space-y-2.5">
+              {ideas.map((idea) => {
+                const reach = idea.upgraded_issue_id
+                  ? 100
+                  : Math.min(100, Math.round((idea.likes / Math.max(1, idea.threshold)) * 100));
+                const mayUpgrade = idea.can_upgrade && (idea.author_id === viewerId || ideaCanManage);
+                return (
+                  <li key={idea.id} data-testid={`idea-${idea.id}`} className="rounded-2xl bg-white/95 p-4 shadow-sm">
+                    <div className="flex items-center gap-2 text-[11px] text-stone-400">
+                      <span className="rounded-full bg-orange-50 px-2 py-0.5 text-orange-700">{idea.author_name}</span>
+                      <span>
+                        {new Date(idea.created_at).toLocaleString("zh-CN", {
+                          month: "numeric",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm font-semibold text-stone-800">{idea.title}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-stone-600">{idea.body}</p>
+
+                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-stone-100">
+                      <div
+                        className={`h-full rounded-full transition-all ${idea.upgraded_issue_id ? "bg-teal-500" : "bg-[#FF7A45]"}`}
+                        style={{ width: `${reach}%` }}
+                      />
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid={`idea-like-${idea.id}`}
+                        onClick={() => void toggleIdeaLike(idea)}
+                        disabled={idea.upgraded_issue_id !== null || ideaLikeBusy.includes(idea.id)}
+                        className={`rounded-full px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
+                          idea.liked
+                            ? "bg-[#FF7A45] text-white"
+                            : "border border-orange-200 bg-white text-orange-700 hover:bg-orange-50"
+                        }`}
+                      >
+                        {idea.liked ? "已点赞" : "我也这么想"} · {idea.likes}
+                      </button>
+                      <span className="text-[11px] text-stone-400">
+                        {idea.upgraded_issue_id
+                          ? "已升级为正式议题"
+                          : idea.likes >= idea.threshold
+                            ? "点子很受欢迎，可以升级为正式议题了"
+                            : `还差 ${idea.threshold - idea.likes} 个赞达标`}
+                      </span>
+                      {mayUpgrade && (
+                        <button
+                          type="button"
+                          data-testid={`idea-upgrade-${idea.id}`}
+                          onClick={() => void upgradeIdea(idea)}
+                          className="ml-auto rounded-full bg-[#0D9488] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-teal-700"
+                        >
+                          一键升级为正式议题
+                        </button>
+                      )}
+                      {idea.upgraded_issue_id && (
+                        <Link
+                          href={`/issue/${idea.upgraded_issue_id}/room`}
+                          className="ml-auto rounded-full bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-800"
+                        >
+                          去议见厅谈规则 →
+                        </Link>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
 
         {loading && (
@@ -643,6 +1001,8 @@ export default function CommunityPage() {
                 </ul>
               )}
             </section>
+
+            <CommunityMilestoneWall />
           </>
         )}
       </main>

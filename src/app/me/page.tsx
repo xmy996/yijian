@@ -16,8 +16,15 @@ import {
   type PersonaProfile,
 } from "@/lib/app-options";
 import { BUILDING_OPTIONS } from "@/lib/grid";
+import { OWNERSHIP_OPTIONS } from "@/lib/ownership";
+import { SpeechPrefPanel } from "@/components/speech-pref-panel";
+import { CommunityCardPanel } from "@/components/community-card-panel";
 import { isManagementRole, roleLabel } from "@/lib/roles";
 import type { TaskEvidence } from "@/lib/types/db";
+import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
+import { useCompanionName } from "@/lib/companion-name";
+import { buildTaskNudge } from "@/lib/companion-advisor";
+import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
 
 const ROOM_HREF = "/issues";
 
@@ -106,6 +113,7 @@ export default function MePage() {
   const [anonymizeBusy, setAnonymizeBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState<{
+    id: string;
     community_id: string;
     community_name: string;
     location_full: string;
@@ -125,6 +133,10 @@ export default function MePage() {
   const [identityTags, setIdentityTags] = useState<string[]>([]);
   const [honors, setHonors] = useState<HonorBadge[]>([]);
   const [openHonor, setOpenHonor] = useState<string | null>(null);
+  const [nudgeTaskId, setNudgeTaskId] = useState<string | null>(null);
+  const [nudgeCopiedTaskId, setNudgeCopiedTaskId] = useState<string | null>(null);
+  const [companionNotice, setCompanionNotice] = useState<string | null>(null);
+  const { name: companionName, save: saveCompanionName } = useCompanionName(session?.id);
 
   useEffect(() => {
     let active = true;
@@ -169,6 +181,7 @@ export default function MePage() {
           const sessionPayload = (await sessionResponse.json()) as {
             logged_in?: boolean;
             user?: {
+              id: string;
               community_id: string;
               community_name: string;
               location_full: string;
@@ -242,6 +255,25 @@ export default function MePage() {
     }
   }
 
+  async function copyTaskNudge(task: MyTask) {
+    const text = buildTaskNudge({
+      issueTitle: task.issue_title,
+      description: task.description,
+      dueDate: task.due_date,
+    });
+    if (!navigator.clipboard) {
+      setTaskNotice("当前浏览器不支持一键复制，请长按草稿手动复制。");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setNudgeCopiedTaskId(task.id);
+      setTaskNotice("催收话术已复制。请先核对实际进度，再由你本人粘贴到群里发送。");
+    } catch {
+      setTaskNotice("复制没有成功，请长按草稿手动复制。");
+    }
+  }
+
   async function uploadTaskEvidence(event: FormEvent<HTMLFormElement>, task: MyTask) {
     event.preventDefault();
     if (evidenceBusyId) return;
@@ -289,7 +321,7 @@ export default function MePage() {
       const payload = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "画像保存失败");
       setNotice(
-        "已保存到 Supabase negotiation_profiles，刷新后仍保留。AI 组织立场与压力测试会结合这些偏好，但不会替你表态或投票。"
+        "已保存。产权状态会在极简表决与谈拢卡确认时生效：租户的诉求会记入“租户心声”并附在纪要后，但不计入业主票数。AI 不会替你表态或投票。"
       );
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "画像保存失败");
@@ -421,9 +453,16 @@ export default function MePage() {
                       </span>
                     )}
                   </div>
-                  <div className="mt-4 flex items-end gap-2">
+                  <div className="mt-4 flex flex-wrap items-end gap-2">
                     <span className="text-2xl font-bold tabular-nums text-orange-700">{stats?.points ?? 0}</span>
                     <span className="pb-1 text-[11px] text-stone-400">社区贡献值</span>
+                    <Link
+                      href="/me/points"
+                      data-testid="points-mall-entry"
+                      className="ml-auto rounded-full bg-orange-50 px-3 py-1.5 text-[11px] font-medium text-orange-800 ring-1 ring-orange-100 transition hover:bg-orange-100"
+                    >
+                      积分兑换 →
+                    </Link>
                   </div>
                 </div>
                 <button
@@ -496,6 +535,86 @@ export default function MePage() {
                   {activationNotice}
                 </p>
               )}
+            </section>
+
+            {/* 我和我的小议伴：只统计真实议事档案与任务，不虚构陪伴数据 */}
+            <section
+              data-testid="companion-growth"
+              className="relative mt-5 overflow-hidden rounded-3xl border border-orange-100 bg-gradient-to-br from-orange-50 via-white to-teal-50 p-5 shadow-sm"
+            >
+              <div className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-orange-200/25 blur-2xl" />
+              <div className="relative flex items-start gap-3">
+                <XiaoyiFace size={52} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-semibold text-stone-900">我和{companionName}</h2>
+                    <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] text-teal-800 ring-1 ring-teal-100">成长印记</span>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-stone-600">
+                    每一次把分歧说清楚、每一次把谈拢的事情办下去，都是我们真实走过的邻里时光。
+                  </p>
+                </div>
+              </div>
+
+              <div className="relative mt-4 grid grid-cols-3 gap-2.5">
+                <div className="rounded-2xl bg-white/80 p-3 text-center ring-1 ring-white">
+                  <p data-testid="companion-journey-count" className="text-2xl font-semibold tabular-nums text-orange-700">
+                    {archive.consensus.length + archive.paused.length}
+                  </p>
+                  <p className="mt-1 text-[11px] text-stone-500">已沉淀的协商</p>
+                </div>
+                <div className="rounded-2xl bg-white/80 p-3 text-center ring-1 ring-white">
+                  <p data-testid="companion-consensus-count" className="text-2xl font-semibold tabular-nums text-emerald-700">
+                    {archive.consensus.length}
+                  </p>
+                  <p className="mt-1 text-[11px] text-stone-500">谈拢档案</p>
+                </div>
+                <div className="rounded-2xl bg-white/80 p-3 text-center ring-1 ring-white">
+                  <p data-testid="companion-task-count" className="text-2xl font-semibold tabular-nums text-teal-700">
+                    {myTasks.filter((task) => task.status === "done").length}
+                  </p>
+                  <p className="mt-1 text-[11px] text-stone-500">完成的任务</p>
+                </div>
+              </div>
+              <p className="relative mt-2 text-[10px] leading-4 text-stone-400">
+                按当前已载入的议事档案与任务记录统计；休会也是正式成果，不把进行中议题算作已谈拢。
+              </p>
+
+              <details data-testid="companion-rename-me" className="relative mt-3 rounded-xl bg-white/65 px-3 py-2">
+                <summary className="cursor-pointer text-xs font-medium text-stone-600">给{companionName}改个名字</summary>
+                <form
+                  className="mt-2 flex gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const value = new FormData(event.currentTarget).get("companion_name");
+                    const saved = saveCompanionName(typeof value === "string" ? value : "");
+                    setCompanionNotice(
+                      saved
+                        ? `好，以后你的专属社区伙伴就叫「${saved}」。`
+                        : "名字支持 1—12 个字符，请不要包含特殊括号。"
+                    );
+                  }}
+                >
+                  <input
+                    key={companionName}
+                    name="companion_name"
+                    data-testid="companion-name-me-input"
+                    defaultValue={companionName}
+                    maxLength={12}
+                    required
+                    aria-label="社区伙伴昵称"
+                    className="min-h-10 min-w-0 flex-1 rounded-xl border border-orange-200 bg-white px-3 text-sm outline-none focus:border-orange-400"
+                  />
+                  <button
+                    type="submit"
+                    data-testid="companion-name-me-save"
+                    className="min-h-10 rounded-xl bg-orange-600 px-4 text-xs font-medium text-white"
+                  >
+                    保存昵称
+                  </button>
+                </form>
+                {companionNotice && <p className="mt-2 text-xs leading-5 text-teal-800">{companionNotice}</p>}
+              </details>
             </section>
 
             {/* 我的印记 */}
@@ -684,7 +803,61 @@ export default function MePage() {
                               {option.label}
                             </button>
                           ))}
+                          {!done && (
+                            <button
+                              type="button"
+                              data-testid={`task-nudge-${task.id}`}
+                              aria-expanded={nudgeTaskId === task.id}
+                              onClick={() => {
+                                setNudgeTaskId((current) => (current === task.id ? null : task.id));
+                                setNudgeCopiedTaskId(null);
+                                setTaskNotice(null);
+                              }}
+                              className="rounded-full bg-orange-50 px-3 py-1 text-[11px] font-medium text-orange-700 ring-1 ring-orange-100 transition hover:bg-orange-100 active:scale-95"
+                            >
+                              让{companionName}帮我催一催
+                            </button>
+                          )}
                         </div>
+
+                        {!done && nudgeTaskId === task.id && (
+                          <div data-testid={`task-nudge-panel-${task.id}`} className="mt-2.5 rounded-2xl border border-orange-100 bg-orange-50/60 p-3">
+                            <p className="text-xs font-medium text-orange-900">
+                              {overdue ? "任务已经逾期，先别只催促，给大家一个能配合的具体说法。" : "需要邻里配合时，可以把事情和期限说清楚，也给对方留出台阶。"}
+                            </p>
+                            <textarea
+                              data-testid={`task-nudge-draft-${task.id}`}
+                              readOnly
+                              rows={4}
+                              value={buildTaskNudge({
+                                issueTitle: task.issue_title,
+                                description: task.description,
+                                dueDate: task.due_date,
+                              })}
+                              onFocus={(event) => event.currentTarget.select()}
+                              className="mt-2 w-full resize-none rounded-xl border border-orange-200 bg-white px-3 py-2 text-xs leading-5 text-stone-700 outline-none"
+                            />
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                data-testid={`task-nudge-copy-${task.id}`}
+                                onClick={() => void copyTaskNudge(task)}
+                                className="rounded-full bg-orange-600 px-3 py-1.5 text-[11px] font-medium text-white"
+                              >
+                                {nudgeCopiedTaskId === task.id ? "已复制话术" : "复制催收话术"}
+                              </button>
+                              <Link
+                                href={`/issue/${task.issue_id}/room`}
+                                className="rounded-full bg-white px-3 py-1.5 text-[11px] font-medium text-teal-800 ring-1 ring-teal-100"
+                              >
+                                去议见厅核对进度 →
+                              </Link>
+                            </div>
+                            <p className="mt-2 text-[10px] leading-4 text-stone-500">
+                              这里只生成草稿，不会自动发送。请核对进度后，由你本人复制到群里发送。
+                            </p>
+                          </div>
+                        )}
 
                         <details
                           className="mt-2.5 rounded-xl bg-teal-50/60 pl-1"
@@ -729,14 +902,16 @@ export default function MePage() {
                             <form onSubmit={(event) => void uploadTaskEvidence(event, task)} className="space-y-2">
                               <label className="block text-[11px] font-medium text-teal-900">
                                 一句现场进度（必填）
-                                <textarea
-                                  name="note"
-                                  required
-                                  maxLength={200}
-                                  rows={2}
-                                  placeholder="例如：今天已向街道办递交材料，拿到了受理回执。"
-                                  className="mt-1 w-full resize-none rounded-lg bg-white px-3 py-2 text-sm font-normal text-stone-800 outline-none ring-1 ring-teal-100 focus:ring-teal-400"
-                                />
+                                <CompanionTextareaGuide scene="task_progress" ownerId={session?.id} className="mt-1">
+                                  <textarea
+                                    name="note"
+                                    required
+                                    maxLength={200}
+                                    rows={2}
+                                    placeholder="例如：今天已向街道办递交材料，拿到了受理回执。"
+                                    className="w-full resize-none rounded-lg bg-white px-3 py-2 text-sm font-normal text-stone-800 outline-none ring-1 ring-teal-100 focus:ring-teal-400"
+                                  />
+                                </CompanionTextareaGuide>
                               </label>
                               <label className="block text-[11px] font-medium text-teal-900">
                                 现场照片（JPG / PNG / WebP，不超过 5MB）
@@ -876,6 +1051,41 @@ export default function MePage() {
               ))}
             </select>
           </div>
+
+          <div data-testid="ownership-select" className="mt-5 rounded-xl border border-rose-200 bg-rose-50/50 p-4">
+            <h3 className="text-xs font-medium text-rose-900">产权状态</h3>
+            <p className="mt-1 text-[11px] leading-5 text-rose-900/70">
+              业主拥有完整表决权；租户可以表达诉求、诉求会附在纪要后，但按现行规则不计入票数；家属与业主同住，可代为表决。
+            </p>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {OWNERSHIP_OPTIONS.map((option) => {
+                const active = (persona.ownership ?? "owner") === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    data-testid={`ownership-${option.value}`}
+                    onClick={() => {
+                      setNotice(null);
+                      setPersona((prev) => ({ ...prev, ownership: option.value }));
+                    }}
+                    className={`rounded-xl border px-2 py-2 text-center text-xs font-medium ${
+                      active
+                        ? "border-rose-400 bg-white text-rose-900 ring-1 ring-rose-300"
+                        : "border-rose-100 bg-white/60 text-stone-500 hover:border-rose-300"
+                    }`}
+                  >
+                    {option.label}
+                    <span className="mt-0.5 block text-[9px] font-normal text-stone-400">{option.note}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <SpeechPrefPanel />
+
+          <CommunityCardPanel />
 
           <div className="mt-5">
             <h3 className="text-xs font-medium text-black/60">表达风格</h3>

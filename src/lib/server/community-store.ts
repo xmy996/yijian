@@ -163,6 +163,7 @@ export async function getCommunitySettings(
       buildings: Array.isArray(metadata.buildings)
         ? (metadata.buildings as unknown[]).filter((item): item is string => typeof item === "string")
         : [],
+      require_photo_evidence: metadata.require_photo_evidence === true,
       updated_at: (row.created_at as string) ?? null,
     };
   }
@@ -174,6 +175,7 @@ export async function getCommunitySettings(
     street: null,
     community_label: null,
     buildings: [],
+    require_photo_evidence: false,
     updated_at: null,
   };
 }
@@ -190,6 +192,7 @@ export async function setCommunitySettings(
     street: string;
     community_label: string;
     buildings: string[];
+    require_photo_evidence: boolean;
   }
 ) {
   const { error } = await admin.from("audit_logs").insert({

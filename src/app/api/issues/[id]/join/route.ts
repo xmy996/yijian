@@ -9,6 +9,7 @@ import {
 } from "@/lib/server/join-governance";
 import { getIssueScope, getUserBuilding } from "@/lib/server/grid-store";
 import { scopeLabel } from "@/lib/grid";
+import { resolveDisplayName } from "@/lib/privacy";
 
 /**
  * 邀请加入：任何已登录用户打开邀请链接后可申请或直接加入议题。
@@ -92,7 +93,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     issue_id: id,
     sender_id: context.userId,
     message_type: "system",
-    body: `${context.displayName} 已加入议题。`,
+    body: `『${resolveDisplayName(context.displayName, context.userId)}』加入了议题。`,
   });
 
   return NextResponse.json({ joined: true, already_member: false, is_member: true }, { status: 201 });

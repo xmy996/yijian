@@ -11,9 +11,16 @@ import {
 } from "./llm-routing.ts";
 
 /** 生成模型（OpenAI 兼容格式）客户端：仅服务端使用，密钥不下发前端 */
+export type ChatContent =
+  | string
+  | Array<
+      | { type: "text"; text: string }
+      | { type: "image_url"; image_url: { url: string } }
+    >;
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
-  content: string;
+  content: ChatContent;
 }
 
 export { AI_UNAVAILABLE_MESSAGE, isAiUnavailable };
@@ -46,7 +53,9 @@ export async function chatJsonDetailed(
   system: string,
   user: string,
   signal?: AbortSignal,
-  communityId?: string
+  communityId?: string,
+  /** 可选的图片 URL 列表：用于签字表等视觉识别场景；为空时与纯文本调用完全一致 */
+  imageUrls?: string[]
 ): Promise<ChatJsonResult> {
   // 1. 动态路由：社区自带优先，平台默认兜底
   let community: DecryptedModelConfig | null = null;
@@ -80,7 +89,19 @@ export async function chatJsonDetailed(
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: hardenSystemPrompt(system) },
-          { role: "user", content: stripControlTokens(user) },
+          {
+            role: "user",
+            content:
+              imageUrls && imageUrls.length > 0
+                ? [
+                    { type: "text" as const, text: stripControlTokens(user) },
+                    ...imageUrls.slice(0, 4).map((url) => ({
+                      type: "image_url" as const,
+                      image_url: { url },
+                    })),
+                  ]
+                : stripControlTokens(user),
+          },
         ] satisfies ChatMessage[],
       }),
       signal,

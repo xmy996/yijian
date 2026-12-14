@@ -87,6 +87,25 @@ export function RoomRightRail({
 }) {
   const [tasks, setTasks] = useState<RoomTaskItem[]>([]);
   const [tasksLoaded, setTasksLoaded] = useState(false);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
+  const [bridgeNote, setBridgeNote] = useState<string | null>(null);
+
+  async function generateBridge() {
+    if (bridgeBusy) return;
+    setBridgeBusy(true);
+    setBridgeNote(null);
+    try {
+      const response = await fetch(`/api/issues/${issueId}/bridge`, { method: "POST" });
+      const payload = (await response.json()) as { error?: string; message?: string };
+      if (!response.ok) throw new Error(payload.message ?? payload.error ?? "总结卡生成失败");
+      window.dispatchEvent(new CustomEvent("yijian:room-refresh"));
+      setBridgeNote("中立总结卡已发到议见厅，往下翻就能看到。");
+    } catch (reason) {
+      setBridgeNote(reason instanceof Error ? reason.message : "总结卡生成失败");
+    } finally {
+      setBridgeBusy(false);
+    }
+  }
 
   // 任务清单：只在面板打开时拉取一次，非成员会拿到 403，按空态处理
   useEffect(() => {
@@ -194,6 +213,7 @@ export function RoomRightRail({
                   </button>
                   <button
                     type="button"
+                    data-testid="position-draft-open"
                     onClick={onOpenDraft}
                     disabled={toolsDisabled}
                     className="yj-press rounded-xl bg-gray-50 p-2.5 text-left text-xs text-gray-600 disabled:opacity-40"
@@ -209,6 +229,23 @@ export function RoomRightRail({
                     破冰案例
                   </button>
                 </div>
+                <button
+                  type="button"
+                  data-testid="bridge-open"
+                  onClick={() => void generateBridge()}
+                  disabled={toolsDisabled || bridgeBusy}
+                  className="yj-press mt-2 w-full rounded-xl bg-gradient-to-r from-teal-50 to-orange-50 p-2.5 text-left text-xs text-stone-700 ring-1 ring-teal-100 disabled:opacity-40"
+                >
+                  <span className="font-medium text-teal-800">跨代际翻译</span>
+                  <span className="ml-1 text-[10px] text-stone-400">
+                    {bridgeBusy ? "小议正在整理双方真正担心的东西…" : "生成一张双方都下得来台的中立总结卡"}
+                  </span>
+                </button>
+                {bridgeNote && (
+                  <p data-testid="bridge-note" className="mt-1.5 rounded-lg bg-stone-50 px-2 py-1.5 text-[10px] leading-4 text-stone-500">
+                    {bridgeNote}
+                  </p>
+                )}
               </section>
 
               <section data-testid="right-rail-tasks">

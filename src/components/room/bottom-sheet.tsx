@@ -10,11 +10,14 @@ export function BottomSheet({
   open,
   onClose,
   title,
+  wide = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title?: string;
+  /** 需要表单 + 向导分栏时加宽，其余浮层维持原尺寸 */
+  wide?: boolean;
   children: React.ReactNode;
 }) {
   useEffect(() => {
@@ -39,7 +42,9 @@ export function BottomSheet({
       <div
         role="dialog"
         aria-modal="true"
-        className="yj-sheet-in relative z-10 max-h-[86vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl sm:rounded-3xl"
+        className={`yj-sheet-in relative z-10 max-h-[86vh] w-full overflow-y-auto rounded-t-3xl bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl sm:rounded-3xl ${
+          wide ? "sm:max-w-6xl" : "sm:max-w-2xl"
+        }`}
       >
         <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-black/10" />
         <div className="mb-2 flex items-center justify-between gap-2">

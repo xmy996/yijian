@@ -5,6 +5,7 @@ import { DEFAULT_COMMUNITY_ID, communityName } from "@/lib/community";
 import { getUserCommunity } from "@/lib/server/community-store";
 import { isManagementRole } from "@/lib/roles";
 import { extensionForMime, resolveAttachmentKind } from "@/lib/attachments";
+import { matchNeighborsForWish } from "@/lib/server/micro-wish";
 
 const BUCKET = "room-attachments";
 const MAX_BODY = 300;
@@ -23,6 +24,7 @@ interface PostRow {
   title: string | null;
   body: string;
   image_path: string | null;
+  author_id: string | null;
   author_name: string;
   author_role: string | null;
   created_at: string;
@@ -35,10 +37,62 @@ function toPost(row: PostRow) {
     title: row.title,
     body: row.body,
     image_url: row.image_path ? `/api/community/posts/${row.id}/image` : null,
+    author_id: row.author_id,
     author_name: row.author_name,
     author_role: row.author_role,
     created_at: row.created_at,
   };
+}
+
+const POST_LOG_ACTION = "community_post_created";
+
+function postFromLog(row: {
+  id: string;
+  actor_id: string | null;
+  metadata: unknown;
+  created_at: string;
+}): PostRow | null {
+  const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+  const kind = metadata.kind;
+  if (kind !== "announcement" && kind !== "mutual_aid") return null;
+  return {
+    id: typeof metadata.post_id === "string" ? metadata.post_id : row.id,
+    kind,
+    title: typeof metadata.title === "string" && metadata.title ? metadata.title : null,
+    body: typeof metadata.body === "string" ? metadata.body : "",
+    image_path: null,
+    author_id: (row.actor_id as string | null) ?? (metadata.author_id as string | null) ?? null,
+    author_name: typeof metadata.author_name === "string" ? metadata.author_name : "邻居",
+    author_role: typeof metadata.author_role === "string" ? metadata.author_role : null,
+    created_at: typeof metadata.created_at === "string" ? metadata.created_at : row.created_at,
+  };
+}
+
+/** 数据库权限异常时的兜底：把新动态写进 audit_logs，不让社区动态整页不可用 */
+async function loadPostsFromLogs(
+  admin: ReturnType<typeof createAdminClient>,
+  communityId: string,
+  kind?: CommunityPostKind
+): Promise<PostRow[]> {
+  const { data } = await admin
+    .from("audit_logs")
+    .select("id, actor_id, metadata, created_at")
+    .eq("action", POST_LOG_ACTION)
+    .order("created_at", { ascending: false })
+    .limit(60);
+  return (data ?? [])
+    .filter((row) => {
+      const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+      return metadata.community_id === communityId;
+    })
+    .map((row) =>
+      postFromLog(row as { id: string; actor_id: string | null; metadata: unknown; created_at: string })
+    )
+    .filter((row): row is PostRow => Boolean(row) && (!kind || row?.kind === kind));
+}
+
+function isPermissionError(error: { code?: string; message?: string } | null): boolean {
+  return error?.code === "42501" || Boolean(error?.message?.includes("permission denied"));
 }
 
 /** 社区动态：公告与邻居互助的最新 30 条（按小区隔离，访客只读默认小区） */
@@ -58,7 +112,7 @@ export async function GET(request: Request) {
   const kind = url.searchParams.get("kind");
   let query = admin
     .from("community_posts")
-    .select("id, kind, title, body, image_path, author_name, author_role, created_at")
+    .select("id, kind, title, body, image_path, author_id, author_name, author_role, created_at")
     .eq("community_id", communityId)
     .order("created_at", { ascending: false })
     .limit(30);
@@ -66,6 +120,29 @@ export async function GET(request: Request) {
 
   const { data, error } = await query;
   if (error) {
+    // 数据库权限异常时，退回 audit_logs 里保存的新动态，社区页不至于整块空白
+    if (isPermissionError(error)) {
+      const fallbackPosts = (await loadPostsFromLogs(admin, communityId, isKind(kind) ? kind : undefined)).map(toPost);
+      const fallbackIds = fallbackPosts.map((post) => post.id);
+      const { data: helpedRows } = user && fallbackIds.length
+        ? await admin
+            .from("audit_logs")
+            .select("target_id")
+            .eq("action", "micro_wish_helped")
+            .eq("actor_id", user.id)
+            .in("target_id", fallbackIds)
+        : { data: [] as Array<{ target_id: string }> };
+      return NextResponse.json({
+        community_id: communityId,
+        community_name: communityName(communityId),
+        logged_in: Boolean(user),
+        can_publish_announcement: Boolean(role && isManagementRole(role)),
+        user_id: user?.id ?? null,
+        helped_post_ids: (helpedRows ?? []).map((row) => row.target_id as string),
+        posts: fallbackPosts,
+        fallback_store: true,
+      });
+    }
     // 迁移尚未执行时不让整页崩掉：返回空列表 + 明确的初始化提示
     const missingTable =
       error.code === "PGRST205" || error.code === "42P01" || error.message.includes("schema cache");
@@ -75,6 +152,7 @@ export async function GET(request: Request) {
         community_name: communityName(communityId),
         logged_in: Boolean(user),
         can_publish_announcement: Boolean(role && isManagementRole(role)),
+        user_id: user?.id ?? null,
         posts: [],
         setup_required: true,
       });
@@ -86,11 +164,22 @@ export async function GET(request: Request) {
   }
 
   const posts = ((data ?? []) as PostRow[]).map(toPost);
+  const postIds = posts.map((post) => post.id);
+  const { data: helpedRows } = user && postIds.length
+    ? await admin
+        .from("audit_logs")
+        .select("target_id")
+        .eq("action", "micro_wish_helped")
+        .eq("actor_id", user.id)
+        .in("target_id", postIds)
+    : { data: [] as Array<{ target_id: string }> };
   return NextResponse.json({
     community_id: communityId,
     community_name: communityName(communityId),
     logged_in: Boolean(user),
     can_publish_announcement: Boolean(role && isManagementRole(role)),
+    user_id: user?.id ?? null,
+    helped_post_ids: (helpedRows ?? []).map((row) => row.target_id as string),
     posts,
   });
 }
@@ -174,6 +263,7 @@ export async function POST(request: Request) {
   }
 
   const communityId = await getUserCommunity(admin, user.id);
+  const authorName = (profile?.display_name as string | undefined) ?? "邻居";
   const { data: row, error } = await admin
     .from("community_posts")
     .insert({
@@ -184,15 +274,55 @@ export async function POST(request: Request) {
       image_path: imagePath,
       image_mime: imageMime,
       author_id: user.id,
-      author_name: profile?.display_name ?? "邻居",
+      author_name: authorName,
       author_role: role,
     })
-    .select("id, kind, title, body, image_path, author_name, author_role, created_at")
+    .select("id, kind, title, body, image_path, author_id, author_name, author_role, created_at")
     .single();
 
+  let savedPost: PostRow;
   if (error) {
+    if (!isPermissionError(error)) {
+      if (imagePath) await admin.storage.from(BUCKET).remove([imagePath]);
+      return NextResponse.json({ error: "POST_INSERT_FAILED", message: error.message }, { status: 500 });
+    }
+    // 数据库权限异常时，动态落 audit_logs，保证邻里互助与微心愿撮合可用
     if (imagePath) await admin.storage.from(BUCKET).remove([imagePath]);
-    return NextResponse.json({ error: "POST_INSERT_FAILED", message: error.message }, { status: 500 });
+    const postId = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const { error: logError } = await admin.from("audit_logs").insert({
+      actor_id: user.id,
+      action: POST_LOG_ACTION,
+      target_type: "community_post",
+      target_id: postId,
+      metadata: {
+        community_id: communityId,
+        post_id: postId,
+        kind,
+        title: title || null,
+        body,
+        author_id: user.id,
+        author_name: authorName,
+        author_role: role,
+        created_at: createdAt,
+      },
+    });
+    if (logError) {
+      return NextResponse.json({ error: "POST_INSERT_FAILED", message: logError.message }, { status: 500 });
+    }
+    savedPost = {
+      id: postId,
+      kind,
+      title: title || null,
+      body,
+      image_path: null,
+      author_id: user.id,
+      author_name: authorName,
+      author_role: role,
+      created_at: createdAt,
+    };
+  } else {
+    savedPost = row as PostRow;
   }
 
   await admin.from("audit_logs").insert({
@@ -200,8 +330,24 @@ export async function POST(request: Request) {
     action: kind === "announcement" ? "community_announcement_published" : "community_mutual_aid_published",
     target_type: "community",
     target_id: null,
-    metadata: { community_id: communityId, post_id: row.id, has_image: Boolean(imagePath) },
+    metadata: { community_id: communityId, post_id: savedPost.id, has_image: Boolean(imagePath) },
   });
 
-  return NextResponse.json({ post: toPost(row as PostRow) }, { status: 201 });
+  // 微心愿撮合：只对邻居互助生效；撮合失败不影响发帖本身
+  if (kind === "mutual_aid") {
+    try {
+      await matchNeighborsForWish(admin, {
+        communityId,
+        authorId: user.id,
+        authorName,
+        postId: savedPost.id,
+        postTitle: title || body.slice(0, 20),
+        postBody: body,
+      });
+    } catch {
+      // 撮合是增强能力，失败时保持静默，不打断发帖
+    }
+  }
+
+  return NextResponse.json({ post: toPost(savedPost) }, { status: 201 });
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { ConsensusCardContent, ConsensusConfirmationItem } from "@/lib/consensus-card";
+import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
 
 interface ConsensusState {
   stage: string;
@@ -15,9 +16,18 @@ interface ConsensusState {
     created_at: string;
   } | null;
   items: ConsensusConfirmationItem[];
-  members: Array<{ user_id: string; display_name: string; confirmed_count: number; complete: boolean }>;
+  members: Array<{
+    user_id: string;
+    display_name: string;
+    confirmed_count: number;
+    complete: boolean;
+    can_confirm?: boolean;
+    ownership?: string;
+  }>;
   my_confirmed_keys: string[];
   fully_confirmed: boolean;
+  my_voting_right?: "full" | "voice_only";
+  tenant_member_count?: number;
 }
 
 export function ConsensusCardPanel({ issueId }: { issueId: string }) {
@@ -51,10 +61,14 @@ export function ConsensusCardPanel({ issueId }: { issueId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const payload = (await response.json()) as ConsensusState & { message?: string; error?: string };
+      const payload = (await response.json()) as ConsensusState & {
+        message?: string;
+        error?: string;
+        tenant_demand_recorded?: boolean;
+      };
       if (!response.ok) throw new Error(payload.message ?? payload.error ?? "操作失败");
       setData(payload);
-      setNotice(success);
+      setNotice(payload.tenant_demand_recorded ? payload.message ?? "诉求已记录。" : success);
       if (body.action === "update") setEditorOpen(false);
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "操作失败");
@@ -89,6 +103,11 @@ export function ConsensusCardPanel({ issueId }: { issueId: string }) {
           <p className="mt-1 max-w-2xl text-xs leading-5 text-emerald-950/60">
             AI 只整理草稿，不替任何人同意。每位当前成员都必须亲自确认每一项；内容修改后须重新确认。
           </p>
+          {data.my_voting_right === "voice_only" && (
+            <p className="mt-2 max-w-2xl rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-900">
+              你是<b>租户</b>：在这里点“表达诉求”会把你的意见记为“租户心声”并附在纪要后，但不会计入业主确认完成度。
+            </p>
+          )}
         </div>
         {data.card?.status === "confirmed" && (
           <a href={`/issue/${issueId}/minutes`} className="rounded-full bg-emerald-700 px-3 py-1.5 text-xs text-white">
@@ -120,7 +139,13 @@ export function ConsensusCardPanel({ issueId }: { issueId: string }) {
             </span>
             {data.members.map((member) => (
               <span key={member.user_id} className="rounded-full bg-white px-2.5 py-1 text-black/60">
-                {member.display_name}：{member.complete ? "已逐项确认" : `${member.confirmed_count}/${data.items.length}`}
+                {member.display_name}
+                {member.can_confirm === false ? "（租户·仅诉求）" : ""}：
+                {member.can_confirm === false
+                  ? "不计入确认"
+                  : member.complete
+                    ? "已逐项确认"
+                    : `${member.confirmed_count}/${data.items.length}`}
               </span>
             ))}
           </div>
@@ -135,11 +160,28 @@ export function ConsensusCardPanel({ issueId }: { issueId: string }) {
                   {data.card?.status === "draft" && data.stage === "CONSOLIDATING" && (
                     <button
                       type="button"
-                      disabled={busy || confirmed}
-                      onClick={() => void send({ action: "confirm", card_id: data.card?.id, item_key: item.key }, "已记录你对此项的亲自确认。")}
-                      className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] ${confirmed ? "bg-emerald-50 text-emerald-700" : "bg-emerald-700 text-white"} disabled:opacity-60`}
+                      disabled={busy || (confirmed && data.my_voting_right !== "voice_only")}
+                      onClick={() =>
+                        void send(
+                          { action: "confirm", card_id: data.card?.id, item_key: item.key },
+                          data.my_voting_right === "voice_only"
+                            ? "你的诉求已记录为“租户心声”，不计入业主确认。"
+                            : "已记录你对此项的亲自确认。"
+                        )
+                      }
+                      className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] ${
+                        data.my_voting_right === "voice_only"
+                          ? "bg-amber-600 text-white"
+                          : confirmed
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-emerald-700 text-white"
+                      } disabled:opacity-60`}
                     >
-                      {confirmed ? "本人已确认" : "我确认此项"}
+                      {data.my_voting_right === "voice_only"
+                        ? "表达诉求（无表决权）"
+                        : confirmed
+                          ? "本人已确认"
+                          : "我确认此项"}
                     </button>
                   )}
                 </li>
@@ -157,12 +199,14 @@ export function ConsensusCardPanel({ issueId }: { issueId: string }) {
                   <p className="text-[11px] leading-5 text-black/45">
                     可编辑共识、条件、少数意见、任务和复盘安排。来源方案及同意方由系统锁定，不能在 JSON 中伪造。
                   </p>
-                  <textarea
-                    value={editor}
-                    onChange={(event) => setEditor(event.target.value)}
-                    spellCheck={false}
-                    className="mt-2 h-80 w-full rounded-lg border border-black/10 bg-stone-50 p-3 font-mono text-xs leading-5 outline-none focus:border-emerald-500"
-                  />
+                  <CompanionTextareaGuide scene="consensus_json" className="mt-2">
+                    <textarea
+                      value={editor}
+                      onChange={(event) => setEditor(event.target.value)}
+                      spellCheck={false}
+                      className="h-80 w-full rounded-lg border border-black/10 bg-stone-50 p-3 font-mono text-xs leading-5 outline-none focus:border-emerald-500"
+                    />
+                  </CompanionTextareaGuide>
                   <button type="button" disabled={busy} onClick={() => void save()} className="mt-2 rounded-lg bg-emerald-700 px-4 py-2 text-xs text-white disabled:opacity-50">
                     保存为新版本
                   </button>

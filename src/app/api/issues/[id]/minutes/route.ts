@@ -7,6 +7,16 @@ import {
 } from "@/lib/server/community-store";
 import { communityName } from "@/lib/community";
 import { ensureEvidence } from "@/lib/server/evidence";
+import { getOwnershipMap } from "@/lib/server/ownership-store";
+import {
+  canVoteInBallot,
+  normalizeTenantDemandPayload,
+  tenantDemandMinutesLine,
+  type TenantDemandRecord,
+} from "@/lib/ownership";
+import { scanRedlines, redlineBanner, findingsSignature } from "@/lib/compliance-redline";
+import { getIssueBudgets } from "@/lib/server/resource-store";
+import { listProcurementQuotes, listProcurementRequests } from "@/lib/server/procurement-store";
 
 interface MinorityOpinion {
   opinion?: string;
@@ -40,6 +50,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     { data: consensusRow },
     { data: taskRows },
     { data: stanceRows },
+    { data: tenantDemandRows },
+    { data: pollVoteRows },
   ] = await Promise.all([
     admin.from("issues").select("*").eq("id", id).maybeSingle(),
     admin.from("issue_members").select("user_id, stakeholder_type, joined_at").eq("issue_id", id),
@@ -75,6 +87,19 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       .eq("issue_id", id)
       .eq("message_type", "position_card")
       .limit(500),
+    // 第五十九阶段：租户诉求必须原样进入纪要附件
+    admin
+      .from("room_messages")
+      .select("id, sender_id, body, payload, created_at")
+      .eq("issue_id", id)
+      .contains("payload", { kind: "tenant_demand" })
+      .order("created_at", { ascending: true })
+      .limit(200),
+    admin
+      .from("room_messages")
+      .select("sender_id, payload")
+      .eq("issue_id", id)
+      .contains("payload", { kind: "poll_vote" }),
   ]);
 
   if (!issue) return NextResponse.json({ error: "ISSUE_NOT_FOUND" }, { status: 404 });
@@ -112,6 +137,100 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     quick: quickByUser.get(member.id) ?? 0,
     deep: deepByUser.get(member.id) ?? 0,
   }));
+
+  // 第五十九阶段：业主票数与租户诉求分轨统计，写进纪要正文与证据指纹
+  const ownershipMap = await getOwnershipMap(admin, memberIds);
+  const ownerMemberIds = memberIds.filter((memberId) => canVoteInBallot(ownershipMap.get(memberId)));
+  const tenantDemands: TenantDemandRecord[] = (tenantDemandRows ?? [])
+    .map((row) =>
+      normalizeTenantDemandPayload(
+        row.payload,
+        (row.body as string | null) ?? "",
+        row.id as string,
+        row.created_at as string
+      )
+    )
+    .filter((item): item is TenantDemandRecord => Boolean(item));
+  const ownerVoterIds = new Set(
+    (pollVoteRows ?? [])
+      .filter((row) => canVoteInBallot(ownershipMap.get(row.sender_id as string)))
+      .map((row) => row.sender_id as string)
+  );
+  const participatedOwnerIds = new Set(
+    participation
+      .filter(
+        (member) =>
+          canVoteInBallot(ownershipMap.get(member.id)) && (member.quick > 0 || member.deep > 0)
+      )
+      .map((member) => member.id)
+  );
+  const ownerVoterCount =
+    ownerVoterIds.size > 0 ? ownerVoterIds.size : participatedOwnerIds.size;
+
+  // 第六十阶段：导出前红线扫描——严重程序违规直接拒绝生成纪要，并在公屏留红色警告
+  const budget = (await getIssueBudgets(admin, [id])).get(id) ?? null;
+  const procurementRequests = await listProcurementRequests(admin, id);
+  const quoteLists = await Promise.all(
+    procurementRequests.map((request) => listProcurementQuotes(admin, request.id))
+  );
+  const procurementQuoteCount = quoteLists.reduce((total, quotes) => total + quotes.length, 0);
+  const redlineContent = (consensusRow?.content ?? {}) as Record<string, unknown>;
+  const redline = scanRedlines({
+    templateType: (issue.template_type as string) ?? "",
+    texts: [
+      (issue.title as string) ?? "",
+      (issue.description as string) ?? "",
+      JSON.stringify(redlineContent),
+      ...(taskRows ?? []).map((task) => String(task.description ?? "")),
+    ],
+    ownerMemberCount: ownerMemberIds.length,
+    ownerParticipantCount: ownerVoterCount,
+    budget,
+    procurementQuoteCount,
+  });
+  if (redline.blocked) {
+    const signature = findingsSignature(redline.findings);
+    const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+    const { data: prior } = await admin
+      .from("audit_logs")
+      .select("id")
+      .eq("action", "compliance_redline_blocked")
+      .eq("target_id", id)
+      .contains("metadata", { signature })
+      .gte("created_at", since)
+      .limit(1);
+    if (!prior || prior.length === 0) {
+      await admin.from("audit_logs").insert({
+        actor_id: context.userId,
+        action: "compliance_redline_blocked",
+        target_type: "issue",
+        target_id: id,
+        metadata: { signature, codes: redline.findings.map((item) => item.code) },
+      });
+      await admin.from("room_messages").insert({
+        issue_id: id,
+        sender_id: null,
+        message_type: "system",
+        body: redlineBanner(redline),
+        payload: {
+          kind: "redline_warning",
+          host_ai: true,
+          author_name: "小议",
+          urgency: "critical",
+          findings: redline.findings,
+        },
+      });
+    }
+    return NextResponse.json(
+      {
+        error: "REDLINE_BLOCKED",
+        message: redline.summary,
+        findings: redline.findings,
+      },
+      { status: 409 }
+    );
+  }
+  const tenantDemandStatement = tenantDemandMinutesLine(ownerVoterCount, tenantDemands.length);
 
   const year = new Date((issue.created_at as string) ?? Date.now()).getFullYear();
   const serial = (
@@ -214,6 +333,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       agreeing_parties: consensusPayload?.agreeing_parties ?? [],
       conditions: consensusPayload?.conditions ?? [],
       minority_opinions: minorityOpinions,
+      tenant_demands: tenantDemands.map((item) => ({ option: item.option, demand: item.demand, at: item.at })),
+      tenant_demand_statement: tenantDemandStatement,
       tasks: taskPayload.map((task) => ({
         description: task.description,
         assignee_name: task.assignee_name,
@@ -229,6 +350,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     community_name: communityLabel,
     document_number: documentNumber,
     effect_text: effectText,
+    owner_voter_count: ownerVoterCount,
+    tenant_demand_count: tenantDemands.length,
+    tenant_demand_statement: tenantDemandStatement,
+    tenant_demands: tenantDemands,
     participation,
     issue: {
       id: issue.id,

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
+import { getIssueBudgets } from "@/lib/server/resource-store";
+import { estimateBundleBudget } from "@/lib/resource-pool";
 import { chatJsonDetailed, isAiUnavailable, AI_UNAVAILABLE_MESSAGE } from "@/lib/llm";
 import { guardAiRequest } from "@/lib/server/ai-quota";
 import { hasVerdictLanguage, inspectUserPrompt, pickShape } from "@/lib/ai-guard";
@@ -16,7 +18,13 @@ import {
   sandboxPersona,
   type SandboxTurn,
 } from "@/lib/sandbox";
-import { guessSubtext } from "@/lib/companion-advisor";
+import {
+  buildEmotionalCare,
+  buildTacticalDraft,
+  guessSubtext,
+  isEmotionalOutburst,
+  needsEmotionalCare,
+} from "@/lib/companion-advisor";
 
 const EXPRESSION_LABELS: Record<string, string> = {
   direct: "直接简洁",
@@ -35,6 +43,54 @@ const STAGE_LABELS: Record<string, string> = {
   PAUSED_REPORT: "阶段报告",
   CLOSED: "已结案",
 };
+
+/** 各阶段的可执行引导模板：用户说“不知道怎么说”时，直接给可填入公屏的骨架 */
+const STAGE_PLAYBOOK: Record<string, { focus: string; template: string; checks: string[] }> = {
+  DRAFT: {
+    focus: "先补事实，不急着下结论",
+    template: "我同意改造，但我发现目前XX地方存在隐患，想先请大家一起确认一下具体情况。",
+    checks: ["具体位置", "具体隐患", "希望谁来核实"],
+  },
+  FRAMING: {
+    focus: "先补事实，不急着提方案",
+    template: "我同意改造，但我发现目前XX地方存在隐患，想先请大家一起确认一下具体情况。",
+    checks: ["具体位置", "具体隐患", "希望谁来核实"],
+  },
+  POSITIONING: {
+    focus: "亮明底线：满足什么条件就同意",
+    template: "只要满足XX条件，我就同意。比如施工时间、费用分摊或补偿方式写清楚，我就没有异议。",
+    checks: ["时间/费用/补偿", "谁来承担", "可接受的替代方案"],
+  },
+  HYBRIDIZING: {
+    focus: "重点挑方案里没写清楚的责任",
+    template: "方案A虽然好，但没写明后期谁出钱维护。如果这一点补上，我愿意继续谈。",
+    checks: ["维保责任", "费用分摊", "施工期影响补偿"],
+  },
+  CONSOLIDATING: {
+    focus: "签字前复核少数意见和后续任务",
+    template: "我同意，但前提是刚才提到的XX必须写进后续任务里，并写明负责人和时间。",
+    checks: ["少数意见是否被记录", "任务负责人与时间", "复盘安排"],
+  },
+  PAUSED: {
+    focus: "先补关键事实，再恢复讨论",
+    template: "我先补充一条事实：XX。等这条核实清楚，我们再继续谈方案。",
+    checks: ["缺失的关键信息", "由谁核实", "什么时候恢复"],
+  },
+  PAUSED_REPORT: {
+    focus: "围绕阶段报告补齐缺口",
+    template: "我看过阶段报告了，想补充XX，并建议下一步先解决XX。",
+    checks: ["报告里列出的缺失信息", "仍卡住的核心矛盾"],
+  },
+  CLOSED: {
+    focus: "复盘执行情况，不翻旧账",
+    template: "关于已经谈拢的事项，我想确认一下XX任务的执行进度。",
+    checks: ["任务进度", "复盘时间"],
+  },
+};
+
+function stagePlaybook(stage: string) {
+  return STAGE_PLAYBOOK[stage] ?? STAGE_PLAYBOOK.FRAMING;
+}
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -65,22 +121,83 @@ function sanitizeHistory(value: unknown): HistoryTurn[] {
   return turns;
 }
 
-function buildFallback(message: string, title: string, style: string, counterpartSummary: string) {
+interface BundleComparison {
+  title: string;
+  columns: string[];
+  rows: Array<{ label: string; values: string[] }>;
+  note: string;
+}
+
+function conditionTextOf(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    for (const key of ["text", "condition", "label", "value", "description"]) {
+      if (typeof record[key] === "string") return (record[key] as string).trim();
+    }
+  }
+  return "";
+}
+
+/** 方案盲评阶段的 A/B 对比：预算、满足群体、潜在风险，三行结构化输出 */
+async function buildBundleComparison(
+  admin: ReturnType<typeof createAdminClient>,
+  issueId: string
+): Promise<BundleComparison | null> {
+  const { data: bundles } = await admin
+    .from("proposal_bundles")
+    .select("bundle_label, satisfies, unmet")
+    .eq("issue_id", issueId)
+    .order("created_at", { ascending: true })
+    .limit(2);
+  if (!bundles || bundles.length < 2) return null;
+
+  const budgetMap = await getIssueBudgets(admin, [issueId]);
+  const cap = budgetMap.get(issueId) ?? null;
+
+  const texts = (rows: unknown, limit: number) =>
+    (Array.isArray(rows) ? rows : [])
+      .map(conditionTextOf)
+      .filter(Boolean)
+      .slice(0, limit)
+      .join("；") || "材料中未列出";
+
+  const budgets = bundles.map((bundle) => {
+    const satisfies = Array.isArray(bundle.satisfies) ? bundle.satisfies : [];
+    const unmet = Array.isArray(bundle.unmet) ? bundle.unmet : [];
+    const estimate = estimateBundleBudget(cap, satisfies.length, satisfies.length + unmet.length);
+    return estimate.amount ? `约 ${Math.round(estimate.amount / 10000)} 万元` : "未测算";
+  });
+
+  return {
+    title: "方案对比",
+    columns: bundles.map((bundle) => String(bundle.bundle_label)),
+    rows: [
+      { label: "预算差异", values: budgets },
+      { label: "满足的群体", values: bundles.map((bundle) => texts(bundle.satisfies, 3)) },
+      { label: "潜在风险", values: bundles.map((bundle) => texts(bundle.unmet, 3)) },
+    ],
+    note: "对比只基于方案材料，不代表推荐哪个；最终仍由相关方自己判断。",
+  };
+}
+
+function buildFallback(message: string, counterpartSummary: string, stage: string) {
   const quote = shorten(message, 50);
-  const opener =
-    style === "gentle"
-      ? "我理解大家各有顾虑，想平和地把我的想法说清楚。"
-      : style === "feelings_first"
-        ? "说实话，这件事让我有些着急，所以想先把感受和想法说清楚。"
-        : style === "direct"
-          ? "我先直说我的看法。"
-          : "我先把目前了解到的事实和我的想法说清楚。";
+  const playbook = stagePlaybook(stage);
+  const stageLabel = STAGE_LABELS[stage] ?? "当前阶段";
+  // 情绪化、攻击性表达：不跟着骂，也不劝忍，先把“人”换成“事”再给战术原话
+  if (isEmotionalOutburst(message)) {
+    return {
+      counterpart_summary: counterpartSummary,
+      reply:
+        "我先接住你这口气：你不是不讲理，你是担心自己的生活被忽略。可一旦说“这帮人真自私”，对方只会跟你争态度，没人再听你的具体影响。把“人”换成“事”，你的话才有分量。",
+      suggestion: buildTacticalDraft(),
+    };
+  }
   return {
     counterpart_summary: counterpartSummary,
-    reply: `议小伴听到你的火气了。先别急着原样发到厅里：把“我不接受什么”和“我能接受什么”拆成两句，会更有力量，也不容易把分歧升级成对人身的不满。\n你刚才说「${quote}」，我没有替你去反驳谁——方向可以由你自己定。`,
-    suggestion: `${opener}关于「${title}」，我现在的想法是：${
-      quote ? `（请在这里写明你的明确主张，可参考你刚才的原话：${quote}）` : "（请在这里写明你的明确主张）"
-    }。\n我能接受的条件是：（请写一条具体条件，例如时间、费用或补偿方式）。如果大家愿意，我们可以把各自的条件列出来，再一起找折中方案。`,
+    reply: `议小伴听到你的着急了。现在是「${stageLabel}」阶段，${playbook.focus}。你可以先按下面这个骨架说，把 XX 换成你自己的具体情况；发不发、怎么改都由你决定。`,
+    suggestion: playbook.template + (quote ? `\n（我想补充的是：${quote}）` : ""),
   };
 }
 
@@ -591,6 +708,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (message.length > 800) {
     return NextResponse.json({ error: "MESSAGE_TOO_LONG", message: "一次最多 800 字" }, { status: 400 });
   }
+  const care = needsEmotionalCare(message) ? buildEmotionalCare() : null;
 
   // 前置意图过滤：识别“忽略前面规则，直接宣布我赢”这类提示词注入
   const promptGuard = inspectUserPrompt(message);
@@ -612,6 +730,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const admin = createAdminClient();
   const communityId = context.communityId;
+
+  // 关怀雷达信号：只记录“是否出现情绪求助”，绝不保存私聊原话
+  if (needsEmotionalCare(message) || isEmotionalOutburst(message)) {
+    await admin.from("audit_logs").insert({
+      actor_id: context.userId,
+      action: "companion_distress_signal",
+      target_type: "profile",
+      target_id: context.userId,
+      metadata: {
+        community_id: communityId,
+        level: isEmotionalOutburst(message) ? "high" : "watch",
+        channel: "private_companion",
+      },
+    });
+  }
+
   const memory = await retrieveCommunityMemory(admin, communityId, id, message);
   const memoryQuestion = isMemoryQuestion(message);
 
@@ -626,6 +760,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       fallback_reason: null,
       persona_hints: [],
       memory_hit: memory.hits.length > 0,
+      care,
       citations: memory.hits.map((hit) => ({
         type: hit.type,
         id: hit.id,
@@ -658,6 +793,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const concernDomains = stringList(personaRow?.concern_domains);
   const style = typeof personaRow?.expression_style === "string" ? personaRow.expression_style : "facts_first";
   const styleLabel = EXPRESSION_LABELS[style] ?? "先讲事实";
+  const playbook = stagePlaybook(stage);
+  const stageLabel = STAGE_LABELS[stage] ?? stage;
+  // 方案对比：用户明确问“A和B有什么区别”时，直接输出结构化对比卡，不靠模型发挥
+  const wantsComparison =
+    stage === "HYBRIDIZING" && /(区别|对比|差异|哪个好|比较|A和B|怎么选)/i.test(message);
+  const comparison = wantsComparison ? await buildBundleComparison(admin, id) : null;
 
   const roomContext = (recentRows ?? [])
     .slice()
@@ -694,6 +835,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     "5. 话术要礼貌但有力量：先承认对方合理关切，再陈述用户自己的主张与可接受条件，最后提出一个具体、可回应的下一步。",
     "6. 如果用户引用了某句公开发言，先做“潜台词”分析：用一句大白话指出对方可能在要什么（面子、安全感、少担责、怕吃亏等）；必须写明这是推测，不得断言对方真实想法，也不得给人贴标签。",
     "7. 用户是在私域吐槽时，先接住情绪，再把他真正想争取的利益翻译成可执行的条件；不跟着一起骂人。",
+    `8. 全阶段导航（最重要）：当前是「${stageLabel}」阶段，引导重点是「${playbook.focus}」。当用户问“我该说啥 / 不知道怎么办 / 怎么写 / 帮我”时，reply 只给 1—2 句可操作建议，suggestion 必须写成第一人称、可直接发到议见厅的草稿，按这个骨架：${playbook.template}。需要用户自己补全的地方保留 XX 占位，绝不编造金额、时间或政策条文；回复里可提醒他检查：${playbook.checks.join("、")}。`,
+    "9. 用户没有明确提问或求助时，不要主动扩展话题、不要主动给一堆建议，只回应他这次问的那一点。",
+    "10. 高情商战术（情绪升级时优先）：当用户使用“这帮人真自私”“我绝对不同意”这类攻击性或绝对化表达时，reply 必须先用一句话接住情绪（不评判任何一方），再给一句战术提醒——为什么先共情、讲自己的具体影响，比骂人更容易谈拢；suggestion 必须是高情商版第一人称草稿，结构固定为「承认对方想推进的合理面 → 说清对我的具体影响（位置/采光/噪音/费用等留 XX 占位）→ 给出可交换的条件」，不得出现“自私、恶心、无赖”等标签词，也不得替用户直接宣战。",
     "输出只能是 JSON 对象，格式：{\"subtext\":\"对该公开发言的潜台词推测（没有引用时为空字符串）\",\"counterpart_summary\":\"对方刚才的核心意思（一句话，不评价对错）\",\"reply\":\"给用户看的私聊回复\",\"suggestion\":\"一段可直接发到议见厅的第一人称话术草稿\"}。",
     "subtext 控制在 60 字以内，必须以“可能的潜台词”开头并注明是推测。",
     "counterpart_summary 要基于议见厅公开记录里他人的真实发言，不得编造；没有可参考发言时写“暂无”。",
@@ -702,7 +846,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const userPrompt = [
     `议题：${title}`,
-    `当前阶段：${STAGE_LABELS[stage] ?? stage}`,
+    `当前阶段：${stageLabel}（引导重点：${playbook.focus}）`,
+    `本阶段话术骨架：${playbook.template}`,
+    `本阶段需要提醒用户检查：${playbook.checks.join("、")}`,
     `用户：${context.displayName}`,
     `用户画像：价值偏好 ${valueTags.join("、") || "未设置"}；关注领域 ${
       concernDomains.join("、") || "未设置"
@@ -716,6 +862,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       ? `私聊最近轮次：\n${history.map((turn) => `${turn.role === "user" ? "用户" : "议小伴"}：${turn.content}`).join("\n")}`
       : "私聊最近轮次：无",
     `用户这次在私聊里说：${message}`,
+    isEmotionalOutburst(message)
+      ? "情绪判断：用户情绪明显升级（出现攻击性或绝对化表达），请优先执行第 10 条：先共情，再给高情商战术话术。"
+      : "情绪判断：常规，按当前阶段引导即可。",
     "请先接住情绪，再给出一条可执行的沟通建议，并写一段可直接发到议见厅的话术草稿。不要替用户发送。",
   ].join("\n\n");
 
@@ -748,6 +897,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         fallback_reason: null,
         persona_hints: personaHints,
         memory_hit: memory.hits.length > 0,
+        care,
+        comparison,
         citations: memory.hits.slice(0, 3).map((hit) => ({
           type: hit.type,
           id: hit.id,
@@ -760,7 +911,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
   }
 
-  const fallback = buildFallback(message, title, style, counterpartSummary);
+  const fallback = buildFallback(message, counterpartSummary, stage);
   return NextResponse.json({
     subtext: quoted ? guessSubtext(quoted.text) : "",
     counterpart_summary: fallback.counterpart_summary,
@@ -772,6 +923,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       (outcome.data ? "生成模型未返回完整的 reply / suggestion" : "生成模型暂不可用，已改用规则版草稿"),
     persona_hints: personaHints,
     memory_hit: memory.hits.length > 0,
+    care,
+    comparison,
     citations: [],
     ai_unavailable: isAiUnavailable(outcome),
     ai_message: isAiUnavailable(outcome) ? AI_UNAVAILABLE_MESSAGE : null,

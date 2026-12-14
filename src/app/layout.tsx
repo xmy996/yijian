@@ -5,6 +5,7 @@ import { OfflineBanner } from "@/components/offline-banner";
 import { GlobalToast } from "@/components/global-toast";
 import { PrivacyConsent } from "@/components/privacy-consent";
 import { MobileTabBar } from "@/components/mobile-tab-bar";
+import { GlobalGuide } from "@/components/global-guide";
 
 export const metadata: Metadata = {
   title: "议见 | 议见，直到谈拢",
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <OfflineBanner />
         {children}
         <PrivacyConsent />
+        <GlobalGuide />
         <MobileTabBar />
         <GlobalToast />
       </body>

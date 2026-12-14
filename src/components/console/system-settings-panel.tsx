@@ -69,6 +69,7 @@ export function SystemSettingsPanel({
   const [street, setStreet] = useState("");
   const [communityLabel, setCommunityLabel] = useState("");
   const [buildings, setBuildings] = useState<string[]>([]);
+  const [requirePhotoEvidence, setRequirePhotoEvidence] = useState(false);
   const [buildingDraft, setBuildingDraft] = useState("");
   const [basicBusy, setBasicBusy] = useState(false);
   const [basicNotice, setBasicNotice] = useState<string | null>(null);
@@ -117,6 +118,7 @@ export function SystemSettingsPanel({
               street: string | null;
               community_label: string | null;
               buildings: string[];
+              require_photo_evidence?: boolean;
             };
             default_buildings?: string[];
           };
@@ -131,6 +133,7 @@ export function SystemSettingsPanel({
           setStreet(payload.settings?.street ?? "");
           setCommunityLabel(payload.settings?.community_label ?? "");
           setBuildings(payload.settings?.buildings ?? []);
+          setRequirePhotoEvidence(Boolean(payload.settings?.require_photo_evidence));
           setDefaultBuildings(payload.default_buildings ?? []);
         }
       } catch {
@@ -196,6 +199,7 @@ export function SystemSettingsPanel({
           street: street.trim(),
           community_label: communityLabel.trim(),
           buildings,
+          require_photo_evidence: requirePhotoEvidence,
         }),
       });
       const payload = (await response.json()) as { name?: string; message?: string; error?: string };
@@ -487,6 +491,25 @@ export function SystemSettingsPanel({
                 当前使用默认楼栋{defaultBuildings.length > 0 ? `：${defaultBuildings.join("、")}` : ""}。
               </p>
             )}
+          </div>
+
+          <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3">
+            <label className="flex items-start gap-2.5">
+              <input
+                type="checkbox"
+                data-testid="settings-require-photo"
+                checked={requirePhotoEvidence}
+                onChange={(event) => setRequirePhotoEvidence(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-rose-600"
+              />
+              <span>
+                <span className="block text-sm font-medium text-rose-900">公共维修必须带图（验真模式）</span>
+                <span className="mt-0.5 block text-[11px] leading-5 text-rose-900/70">
+                  开启后，公共维修类议题必须先发现场照片，才能发布立场卡——杜绝“没看过现场就表态”。
+                  不影响其他模板，也不会阻止居民正常发言。
+                </span>
+              </span>
+            </label>
           </div>
 
           <button
