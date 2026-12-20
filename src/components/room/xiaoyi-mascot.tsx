@@ -36,68 +36,51 @@ const STATE_META: Record<MascotState, { label: string; detail: string }> = {
  * 小议头像：2.5D 盲盒公仔质感（渐变皮肤、制服高光、柔和投影）。
  * 与悬浮小人共用同一套配色，消息流里也统一。
  */
-export function XiaoyiFace({ size = 34, className = "" }: { size?: number; className?: string }) {
+export function XiaoyiFace({
+  size = 34,
+  className = "",
+  state = "idle",
+  mood = "calm",
+}: {
+  size?: number;
+  className?: string;
+  state?: MascotState;
+  mood?: MascotMood;
+}) {
+  // 兼容既有调用里的 Tailwind 尺寸类（如 h-6 w-6），避免内联尺寸把类尺寸顶掉
+  const classSize = className.match(/\b[hw]-(\d+)\b/);
+  const resolvedSize = classSize ? Number(classSize[1]) * 4 : size;
+  // 第六十八阶段：统一复用同一份 XiaoyiFace SVG，按原始 150px 画布渲染后再整体缩放，
+  // 不再为头像单独重画，保证脸型/眼镜/发型比例与悬浮小议完全一致。
+  const scale = resolvedSize / 150;
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 64 64"
+    <span
+      data-testid="xiaoyi-face"
+      data-state={state}
+      data-original-size="150"
       role="img"
       aria-label="小议头像"
-      className={`shrink-0 rounded-2xl ${className}`}
+      style={{ width: resolvedSize, height: resolvedSize }}
+      className={`yj-face-avatar relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-b from-[#fff7ed] to-white ring-1 ring-orange-100 ${className}`}
     >
-      <defs>
-        <linearGradient id="xy-face-bg" x1="0" y1="0" x2="0.5" y2="1">
-          <stop offset="0%" stopColor="#fff4e6" />
-          <stop offset="100%" stopColor="#ffe0bf" />
-        </linearGradient>
-        <linearGradient id="xy-face-vest" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#ef4444" />
-          <stop offset="100%" stopColor="#b91c1c" />
-        </linearGradient>
-        <linearGradient id="xy-face-skin" x1="0.2" y1="0" x2="0.8" y2="1">
-          <stop offset="0%" stopColor="#ffe2cc" />
-          <stop offset="100%" stopColor="#f0bc98" />
-        </linearGradient>
-        <linearGradient id="xy-face-hair" x1="0" y1="0" x2="0.4" y2="1">
-          <stop offset="0%" stopColor="#5c4a3e" />
-          <stop offset="100%" stopColor="#2b241f" />
-        </linearGradient>
-      </defs>
-      <rect width="64" height="64" rx="18" fill="url(#xy-face-bg)" />
-      <rect x="1" y="1" width="62" height="62" rx="17" fill="none" stroke="#fdba74" strokeOpacity="0.6" />
-      <ellipse cx="32" cy="58" rx="21" ry="10" fill="#c2410c" opacity="0.08" />
-
-      <path d="M10 64c1.4-11 9.8-16 22-16s20.6 5 22 16Z" fill="url(#xy-face-vest)" />
-      <path d="M25 64c0-6.6 3-10 7-10s7 3.4 7 10Z" fill="#fff7ed" />
-      <path d="M14 58c2.6-2.4 5.6-3.4 8.6-3.2" stroke="#ffffff" strokeOpacity="0.3" strokeWidth="2" strokeLinecap="round" fill="none" />
-
-      <path d="M26 47h12v6H26Z" fill="#f0bc98" />
-      <ellipse cx="32" cy="30" rx="11.4" ry="11.8" fill="url(#xy-face-skin)" />
-      <ellipse cx="27.6" cy="24.4" rx="3.6" ry="2.6" fill="#ffffff" opacity="0.28" />
-      <circle cx="20.6" cy="31.4" r="2.6" fill="url(#xy-face-skin)" />
-      <circle cx="43.4" cy="31.4" r="2.6" fill="url(#xy-face-skin)" />
-
-      <path
-        d="M20.4 28.6c0-8.9 5.4-14 11.6-14s11.6 5.1 11.6 14c0 1.6-.2 3-.7 4.2-1.2-5.6-5-8.6-10.9-8.6s-9.7 3-10.9 8.6c-.5-1.2-.7-2.6-.7-4.2Z"
-        fill="url(#xy-face-hair)"
-      />
-      <path d="M25.4 19.6c2.6-2 6-2.8 9.4-2.4" stroke="#ffffff" strokeOpacity="0.3" strokeWidth="2" strokeLinecap="round" fill="none" />
-
-      <g>
-        <circle cx="27.6" cy="31.4" r="4.4" fill="#ffffff" fillOpacity="0.35" stroke="#3b302a" strokeWidth="1.7" />
-        <circle cx="36.4" cy="31.4" r="4.4" fill="#ffffff" fillOpacity="0.35" stroke="#3b302a" strokeWidth="1.7" />
-        <path d="M32 31.4h0.2" stroke="#3b302a" strokeWidth="1.6" strokeLinecap="round" />
-        <circle cx="27.6" cy="31.7" r="1.3" fill="#3b302a" />
-        <circle cx="36.4" cy="31.7" r="1.3" fill="#3b302a" />
-        <circle cx="28.1" cy="31.1" r="0.45" fill="#ffffff" />
-        <circle cx="36.9" cy="31.1" r="0.45" fill="#ffffff" />
-      </g>
-      <path d="M29.6 37.4c1.6 1.4 3.4 1.4 4.8 0" stroke="#a85f45" strokeWidth="1.5" strokeLinecap="round" fill="none" />
-      <circle cx="24" cy="35.4" r="1.7" fill="#f7a58b" opacity="0.45" />
-      <circle cx="40" cy="35.4" r="1.7" fill="#f7a58b" opacity="0.45" />
-      <circle cx="46.4" cy="54" r="3.2" fill="#facc15" stroke="#fff7ed" strokeWidth="1" />
-    </svg>
+      {/* 关键：150px 画布绝对定位在左上角再缩放；若用 flex 居中，未缩放的 150px 布局盒会被推出裁剪区导致头像空白 */}
+      <span
+        aria-hidden="true"
+        className="block"
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: 150,
+          height: 150,
+          transform: `scale(${scale})`,
+          transformOrigin: "top left",
+          pointerEvents: "none",
+        }}
+      >
+        <MascotBody state={state} mood={mood} width={150} faceOnly />
+      </span>
+    </span>
   );
 }
 
@@ -265,12 +248,13 @@ export function XiaoyiMascot({
     else setExpanded(true);
   }
 
+  // 移动端不额外悬浮（保留输入框旁“小议”胶囊）；桌面端右下角只保留这一个可拖拽小议
   return (
     <div
       data-testid="xiaoyi-mascot"
       data-state={state}
       data-mood={mood}
-      className={`fixed z-40 ${pos ? "" : "bottom-44 right-3 sm:right-6"} ${lite ? "yj-mascot-lite" : ""} ${
+      className={`fixed z-40 hidden md:block ${pos ? "" : "bottom-24 right-4 sm:right-6"} ${lite ? "yj-mascot-lite" : ""} ${
         dragging ? "" : "transition-all duration-200"
       }`}
       style={
@@ -376,14 +360,22 @@ function MascotBody({
   state,
   mood = "calm",
   width = 72,
+  faceOnly = false,
 }: {
   state: MascotState;
   mood?: MascotMood;
   width?: number;
+  /** 头像模式：只取小议头部与肩部，仍复用同一套眨眼/呼吸动效 */
+  faceOnly?: boolean;
 }) {
   const sweating = mood === "heated";
   return (
-    <svg viewBox="0 0 120 140" width={width} height={Math.round((width * 140) / 120)} aria-hidden="true">
+    <svg
+      viewBox={faceOnly ? "27 7 66 66" : "0 0 120 140"}
+      width={width}
+      height={faceOnly ? width : Math.round((width * 140) / 120)}
+      aria-hidden="true"
+    >
       <defs>
         <linearGradient id="xyBodyVest" x1="0" y1="0" x2="0.3" y2="1">
           <stop offset="0%" stopColor="#f05252" />

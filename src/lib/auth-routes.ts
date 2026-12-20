@@ -3,7 +3,7 @@
  * 只放“哪些路径要登录、登录后回跳哪里”这类可测试的判断。
  */
 
-const PROTECTED_PATTERN = /^\/(me|console)(\/|$)/;
+const PROTECTED_PATTERN = /^\/(messages|me|console)(\/|$)/;
 
 export function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PATTERN.test(pathname);

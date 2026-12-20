@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
+import { loadAgentPromptContext } from "@/lib/server/agent-context";
 import { loadPublishedCards } from "@/lib/server/stage3-data";
 import { chatJsonDetailed } from "@/lib/llm";
 import { guardAiRequest } from "@/lib/server/ai-quota";
@@ -104,9 +105,17 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   let source: "llm" | "rule_fallback" = "rule_fallback";
   let fallbackReason = "";
 
+  const promptContext = await loadAgentPromptContext(admin, {
+    userId: context.userId,
+    communityId: context.communityId,
+    issueId: id,
+    surfaceLabel: "议题塑形与分歧识别",
+    profile: { display_name: context.displayName, role: context.role },
+  });
   const llm = await chatJsonDetailed(
     SYSTEM_PROMPT,
     JSON.stringify({
+      session_context: promptContext.promptBlock,
       issue: { title, description: issue?.description ?? "", template_type: templateType },
       template_label: TYPE_LABEL[templateType] ?? templateType,
       scenario: {
@@ -137,7 +146,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
       fallbackReason = validation.errors.join("；");
     }
   } else {
-    fallbackReason = llm.error ?? "生成模型未返回可用结果，已使用规则版分歧结构";
+    fallbackReason = llm.notice ?? llm.error ?? "生成模型未返回可用结果，已使用规则版分歧结构";
   }
 
   if (source === "rule_fallback") {

@@ -99,7 +99,8 @@ const TRANSLATOR_SYSTEM = `你是“议见”平台的立场卡整理智能体 a
 3. acceptable_boundaries 只收录用户明确表达的可接受条件 / 底线，逐条列出。
 4. 不得评价立场对错、不得推荐方案、不得预测结果。
 5. 不得出现 priority / rank / recommended / recommendation / importance / order / score / best / key 等推荐、评分、排序字段。
-6. note 用一句话说明整理情况，可提醒用户补全 missing_fields，但不要替用户写内容。`;
+6. note 用一句话说明整理情况，可提醒用户补全 missing_fields，但不要替用户写内容。
+7. 下方会附带当前社区、用户身份、当前议题与阶段作为理解语境，但不得把语境里用户没有亲口表达的内容写进立场卡。`;
 
 /**
  * 调用 DeepSeek 把大白话整理为结构化立场卡草稿。
@@ -109,7 +110,8 @@ const TRANSLATOR_SYSTEM = `你是“议见”平台的立场卡整理智能体 a
 export async function translatePositionCardWithLLm(
   rawText: string,
   expressionStyle?: string,
-  communityId?: string
+  communityId?: string,
+  contextBlock?: string
 ): Promise<TranslatorResult> {
   const rule = translatePositionCard(rawText);
   const result = await chatJsonDetailed(
@@ -117,13 +119,18 @@ export async function translatePositionCardWithLLm(
     JSON.stringify({
       raw_text: rawText,
       expression_style: expressionStyle ?? "未设置",
+      context: contextBlock ?? undefined,
     }),
-    undefined,
+    AbortSignal.timeout(15000),
     communityId
   );
 
   if (!result.data) {
-    return { draft: rule, source: "rule_fallback", fallback_reason: result.error ?? "生成模型不可用" };
+    return {
+      draft: rule,
+      source: "rule_fallback",
+      fallback_reason: result.notice ?? result.error ?? "生成模型不可用",
+    };
   }
   if (hasForbiddenKeys(result.data)) {
     return {

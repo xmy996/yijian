@@ -3,11 +3,12 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CLOSURE_TYPES, ISSUE_STAGES, type IssueStage } from "@/lib/stage-machine";
 import { syncExperienceCard } from "@/lib/server/experience";
+import { syncPrecedentForIssue } from "@/lib/server/precedent-store";
 import { syncCovenant } from "@/lib/server/covenant";
 import { recordEvidence } from "@/lib/server/evidence";
 import { generateCommunityMemory } from "@/lib/community-memory";
 import { syncMediationStory } from "@/lib/server/mediation-story";
-import { resolveCommunityForIssue } from "@/lib/server/community-store";
+import { getIssueCommunityMap, getUserCommunity, resolveCommunityForIssue } from "@/lib/server/community-store";
 import { validateConsensusContent } from "@/lib/consensus-card";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -42,6 +43,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const admin = createAdminClient();
+  // 第七十阶段：推进阶段前校验议题属于当前用户社区，阻止跨小区越权推进
+  const [userCommunity, issueCommunityMap] = await Promise.all([
+    getUserCommunity(admin, user.id),
+    getIssueCommunityMap(admin, [id]),
+  ]);
+  const issueOwnerCommunity = issueCommunityMap.get(id) ?? "sunshine_garden";
+  if (issueOwnerCommunity !== userCommunity) {
+    return NextResponse.json({ error: "ISSUE_NOT_FOUND" }, { status: 404 });
+  }
   const { data: beforeIssue } = await admin.from("issues").select("current_stage").eq("id", id).maybeSingle();
   const fromStage = (beforeIssue?.current_stage as string | undefined) ?? null;
   if (nextStage === "CLOSED" && closureType === "closed_with_consensus") {
@@ -95,11 +105,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   // 结案后自动复盘：生成“社区经验卡片”进入知识库案例层待审核
   let experience = null;
+  let precedent = null;
   let covenant = null;
   let memory = null;
   let mediationStory = null;
   if (nextStage === "CLOSED") {
     experience = await syncExperienceCard(admin, id, user.id);
+    // 第六十一阶段：把这次谈拢沉淀为本小区判例（含暂停复会的场景）
+    precedent = await syncPrecedentForIssue(admin, id, user.id);
     // 行为规约类议题：自动提炼《社区公约（草案）》，并记录一次生成审计
     covenant = await syncCovenant(admin, id, user.id);
 
@@ -158,7 +171,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     mediationStory = await syncMediationStory(admin, id, user.id);
   }
 
-  return NextResponse.json({ issue: data, experience, covenant, memory, mediation_story: mediationStory });
+  return NextResponse.json({ issue: data, experience, precedent, covenant, memory, mediation_story: mediationStory });
 }
 
 const NEXT_ACTIONS: Record<string, string> = {

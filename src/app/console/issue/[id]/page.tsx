@@ -1,6 +1,7 @@
 import { AppNav } from "@/components/app-nav";
 import { ConsensusCardPanel } from "@/components/console/consensus-card-panel";
 import { ProcurementPanel } from "@/components/console/procurement-panel";
+import { IssueRelationsPanel } from "@/components/console/issue-relations-panel";
 import { OfflineSessionPanel } from "@/components/console/offline-session-panel";
 import { DivergencePartyBars } from "@/components/room/divergence-bars";
 import { createClient } from "@/lib/supabase/server";
@@ -126,6 +127,8 @@ export default async function IssueConsolePage({ params }: { params: Promise<{ i
         )}
 
         <ProcurementPanel issueId={id} />
+
+        <IssueRelationsPanel issueId={id} />
 
         <OfflineSessionPanel issueId={id} />
 

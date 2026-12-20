@@ -10,16 +10,16 @@ export default function NotFound() {
       </p>
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
         <Link
-          href="/"
+          href="/issues"
           className="rounded-full bg-orange-600 px-5 py-2 text-sm text-white hover:bg-orange-700"
         >
-          回首页看看议题
+          回会话列表
         </Link>
         <Link
-          href="/kb"
+          href="/me/companion?tool=kb"
           className="rounded-full border border-stone-300 bg-white px-5 py-2 text-sm text-stone-700 hover:border-stone-500"
         >
-          去议见智库
+          问议小伴
         </Link>
       </div>
     </main>

@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { translatePositionCardWithLLm } from "@/lib/agents/position-translator";
 import { normalizeBoundaries } from "@/lib/position-card";
+import { loadAgentPromptContext } from "@/lib/server/agent-context";
 
 /** 破冰提示：引导用户把“底线”写成“如果…则…”的条件，而不是硬碰硬 */
 function buildBufferHint(boundaries: string[]): string {
@@ -52,10 +53,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     .eq("user_id", context.userId)
     .maybeSingle();
 
+  // 第七十阶段：立场卡整理 prompt 注入当前社区 / 用户身份 / 楼栋产权 / 议题 / 阶段
+  const promptContext = await loadAgentPromptContext(admin, {
+    userId: context.userId,
+    communityId: context.communityId,
+    issueId: id,
+    surfaceLabel: "帮我组织立场卡",
+    profile: { display_name: context.displayName, role: context.role },
+  });
   const { draft, source, fallback_reason } = await translatePositionCardWithLLm(
     rawText,
     (negotiation?.expression_style as string | undefined) ?? undefined,
-    context.communityId
+    context.communityId,
+    promptContext.promptBlock
   );
 
   const { data: card, error } = await admin

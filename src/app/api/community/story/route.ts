@@ -4,7 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { communityName } from "@/lib/community";
 import {
   getIssueCommunityMap,
-  getUserCommunity,
+  getUserCommunityAccess,
   resolveIssueCommunity,
 } from "@/lib/server/community-store";
 import { fallbackCommunityMemory } from "@/lib/community-memory";
@@ -19,7 +19,26 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 
   const admin = createAdminClient();
-  const communityId = await getUserCommunity(admin, user.id);
+  const access = await getUserCommunityAccess(admin, user.id);
+  // 第七十一阶段：未选小区的新用户不展示默认演示社区的速览/达人/大事记
+  if (!access.communityId) {
+    return NextResponse.json({
+      community: { id: null, name: "尚未选择小区", needs_community: true },
+      needs_community: true,
+      board: {
+        week_start: "",
+        week_end: "",
+        generated_at: new Date().toISOString(),
+        active_issues: [],
+        agreements: [],
+        tasks: [],
+      },
+      stats: { total: 0, resolved: 0, active: 0, participants: 0, consensus_rate: null },
+      heroes: [],
+      memories: [],
+    });
+  }
+  const communityId = access.communityId;
   const { data: issueRows } = await admin
     .from("issues")
     .select("id, title, current_stage, created_at, updated_at")

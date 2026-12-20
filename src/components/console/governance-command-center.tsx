@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CommandCard, CommandReply, GovernanceBriefing } from "@/lib/governance-command";
+import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
 
 interface CommandPayload {
   briefing: GovernanceBriefing;
@@ -158,9 +159,9 @@ export function GovernanceCommandCenter({
       <div className="border-b border-orange-100/70 bg-[radial-gradient(circle_at_top_left,rgba(255,122,69,0.10),transparent_55%)] px-5 pb-4 pt-5 sm:px-7">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#123f3b] text-base text-white">🧭</span>
+            <XiaoyiFace size={36} state="idle" />
             <div>
-              <h1 className="text-sm font-semibold text-stone-900">主任助手 · AI 指挥中心</h1>
+              <h1 className="text-sm font-semibold text-stone-900">小议 · 主任台</h1>
               <p className="text-[10px] text-stone-400">说一句人话，剩下的我来找入口</p>
             </div>
           </div>
@@ -192,7 +193,7 @@ export function GovernanceCommandCenter({
             disabled={busy || !input.trim()}
             className="shrink-0 rounded-xl bg-[#FF7A45] px-4 py-2.5 text-xs font-medium text-white transition hover:bg-[#ff8a5c] disabled:bg-stone-200"
           >
-            {busy ? "翻台账…" : "问主任助手"}
+            {busy ? "接住中…" : "帮我处理"}
           </button>
         </div>
 
@@ -229,7 +230,7 @@ export function GovernanceCommandCenter({
               >
                 {item.role === "assistant" && (
                   <p className="mb-1 flex items-center gap-1 text-[10px] text-orange-700">
-                    <span>🧭</span>主任助手
+                    <XiaoyiFace size={18} state="idle" />小议
                   </p>
                 )}
                 <p className="whitespace-pre-line">{item.text}</p>

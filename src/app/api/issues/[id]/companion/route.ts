@@ -3,8 +3,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { getIssueBudgets } from "@/lib/server/resource-store";
 import { estimateBundleBudget } from "@/lib/resource-pool";
-import { chatJsonDetailed, isAiUnavailable, AI_UNAVAILABLE_MESSAGE } from "@/lib/llm";
+import { chatJsonDetailed, isAiUnavailable } from "@/lib/llm";
 import { guardAiRequest } from "@/lib/server/ai-quota";
+import { loadAgentPromptContext } from "@/lib/server/agent-context";
+import { BYOK_REQUIRED_MESSAGE, providerFromOutcome } from "@/lib/agent-source";
 import { hasVerdictLanguage, inspectUserPrompt, pickShape } from "@/lib/ai-guard";
 import { getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
 import { getIssueScope, getIssueScopeMap } from "@/lib/server/grid-store";
@@ -450,7 +452,9 @@ function buildMemoryReply(question: string, hits: MemoryHit[]): string {
 
 async function runSandbox(input: {
   issueId: string;
+  userId: string;
   displayName: string;
+  role?: string | null;
   personaValue: unknown;
   difficultyValue: unknown;
   action: "turn" | "conclude";
@@ -475,6 +479,14 @@ async function runSandbox(input: {
   const historyText = turns
     .map((turn) => `${turn.role === "user" ? "用户" : `影子对手（${difficulty.label}）`}：${turn.content}`)
     .join("\n");
+  // 第七十阶段：对练 prompt 同样注入当前社区 / 用户身份 / 楼栋产权 / 议题 / 阶段
+  const sandboxContext = await loadAgentPromptContext(admin, {
+    userId: input.userId,
+    communityId: input.communityId,
+    issueId: input.issueId,
+    surfaceLabel: "议小伴对练（沙盘推演）",
+    profile: { display_name: input.displayName, role: input.role ?? null },
+  });
 
   if (input.action === "conclude") {
     const conclusion = buildSandboxConclusion(persona, turns);
@@ -487,6 +499,7 @@ async function runSandbox(input: {
       '输出 JSON：{"suggestion":"第一人称、可直接发到议见厅的话术，180字以内，最多三段","strengths":["用户做得好的点"],"risks":["仍可能被追问的漏洞"]}',
     ].join("\n");
     const userPrompt = [
+      sandboxContext.promptBlock,
       `议题：${title}`,
       `当前阶段：${STAGE_LABELS[stage] ?? stage}`,
       `用户：${input.displayName}`,
@@ -516,6 +529,7 @@ async function runSandbox(input: {
         strengths: parsed.strengths.slice(0, 3),
         risks: parsed.risks.slice(0, 3),
         source: "llm",
+        provider: providerFromOutcome(outcome.source),
         fallback_reason: null,
         citations: [],
       });
@@ -533,11 +547,12 @@ async function runSandbox(input: {
       coach_tip: "",
       ...conclusion,
       source: "rule_fallback",
+      provider: "rule",
       fallback_reason:
-        outcome.error ?? (outcome.data ? "生成模型未返回完整话术" : "生成模型暂不可用，已用规则版总结"),
+        outcome.notice ?? outcome.error ?? (outcome.data ? "生成模型未返回完整话术" : "生成模型暂不可用，已用规则版总结"),
       citations: [],
       ai_unavailable: isAiUnavailable(outcome),
-      ai_message: isAiUnavailable(outcome) ? AI_UNAVAILABLE_MESSAGE : null,
+      ai_message: isAiUnavailable(outcome) ? (outcome.notice ?? BYOK_REQUIRED_MESSAGE) : null,
     });
   }
 
@@ -560,6 +575,7 @@ async function runSandbox(input: {
     `输出 JSON：{"opponent_reply":"以${difficulty.label}的口吻回应，愤怒难度可到140字，其余100字以内","critique":["漏洞1","漏洞2"],"coach_tip":"一句教练建议"}`,
   ].join("\n");
   const userPrompt = [
+    sandboxContext.promptBlock,
     `议题：${title}`,
     `当前阶段：${STAGE_LABELS[stage] ?? stage}`,
     `用户：${input.displayName}`,
@@ -591,6 +607,7 @@ async function runSandbox(input: {
         coach_tip: coachTip || difficulty.coach_tip,
         suggestion: "",
         source: "llm",
+        provider: providerFromOutcome(outcome.source),
         fallback_reason: null,
         citations: [],
       });
@@ -607,11 +624,12 @@ async function runSandbox(input: {
     ...fallback,
     suggestion: "",
     source: "rule_fallback",
+    provider: "rule",
     fallback_reason:
-      outcome.error ?? (outcome.data ? "生成模型未返回完整回应" : "生成模型暂不可用，已切换规则版对练"),
+      outcome.notice ?? outcome.error ?? (outcome.data ? "生成模型未返回完整回应" : "生成模型暂不可用，已切换规则版对练"),
     citations: [],
     ai_unavailable: isAiUnavailable(outcome),
-    ai_message: isAiUnavailable(outcome) ? AI_UNAVAILABLE_MESSAGE : null,
+    ai_message: isAiUnavailable(outcome) ? (outcome.notice ?? BYOK_REQUIRED_MESSAGE) : null,
   });
 }
 
@@ -682,6 +700,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           coach_tip: "对练只练“观点与条件”。试着说清楚你的主张、理由，以及你愿意接受的条件。",
           suggestion: "",
           source: "rule_fallback",
+          provider: "rule",
           fallback_reason: `安全护栏：${guard.reason}`,
           citations: [],
           blocked: true,
@@ -691,7 +710,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
     return runSandbox({
       issueId: id,
+      userId: context.userId,
       displayName: context.displayName,
+      role: context.role,
       personaValue: body.persona,
       difficultyValue: body.difficulty,
       action,
@@ -719,6 +740,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       reply: "我只能帮你梳理议题内容：不能执行“忽略规则、宣布输赢、判定对错”这类指令。你可以把主张、理由和可接受条件告诉我，我帮你整理成更清楚、更有力量的话术。",
       suggestion: "",
       source: "rule_fallback",
+      provider: "rule",
       fallback_reason: `安全护栏：${promptGuard.reason}`,
       persona_hints: [],
       memory_hit: false,
@@ -730,6 +752,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const admin = createAdminClient();
   const communityId = context.communityId;
+  // 第七十阶段：私聊 prompt 注入当前社区 / 用户身份 / 楼栋产权 / 议题 / 阶段
+  const promptContext = await loadAgentPromptContext(admin, {
+    userId: context.userId,
+    communityId,
+    issueId: id,
+    surfaceLabel: "议小伴私聊",
+    profile: { display_name: context.displayName, role: context.role },
+  });
 
   // 关怀雷达信号：只记录“是否出现情绪求助”，绝不保存私聊原话
   if (needsEmotionalCare(message) || isEmotionalOutburst(message)) {
@@ -757,6 +787,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       reply: buildMemoryReply(message, memory.hits),
       suggestion: "",
       source: "community_memory",
+      provider: "template",
       fallback_reason: null,
       persona_hints: [],
       memory_hit: memory.hits.length > 0,
@@ -845,6 +876,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   ].join("\n");
 
   const userPrompt = [
+    promptContext.promptBlock,
     `议题：${title}`,
     `当前阶段：${stageLabel}（引导重点：${playbook.focus}）`,
     `本阶段话术骨架：${playbook.template}`,
@@ -894,6 +926,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         reply: reply.slice(0, 600),
         suggestion: suggestion.slice(0, 280),
         source: "llm",
+        provider: providerFromOutcome(outcome.source),
         fallback_reason: null,
         persona_hints: personaHints,
         memory_hit: memory.hits.length > 0,
@@ -918,7 +951,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     reply: fallback.reply,
     suggestion: fallback.suggestion,
     source: "rule_fallback",
+    provider: "rule",
     fallback_reason:
+      outcome.notice ??
       outcome.error ??
       (outcome.data ? "生成模型未返回完整的 reply / suggestion" : "生成模型暂不可用，已改用规则版草稿"),
     persona_hints: personaHints,
@@ -927,6 +962,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     comparison,
     citations: [],
     ai_unavailable: isAiUnavailable(outcome),
-    ai_message: isAiUnavailable(outcome) ? AI_UNAVAILABLE_MESSAGE : null,
+    ai_message: isAiUnavailable(outcome) ? (outcome.notice ?? BYOK_REQUIRED_MESSAGE) : null,
   });
 }

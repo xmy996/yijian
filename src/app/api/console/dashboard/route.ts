@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isManagementRole } from "@/lib/roles";
-import { getUserCommunity, getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
+import {
+  getUserCommunityAccess,
+  getIssueCommunityMap,
+  resolveIssueCommunity,
+} from "@/lib/server/community-store";
+import { getCommunityMembership } from "@/lib/server/community-membership";
 import { communityName } from "@/lib/community";
 import {
   buildingFor,
@@ -28,10 +33,25 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 
   const admin = createAdminClient();
-  const [{ data: profile }, communityId] = await Promise.all([
+  const [{ data: profile }, access] = await Promise.all([
     admin.from("profiles").select("role").eq("id", user.id).maybeSingle(),
-    getUserCommunity(admin, user.id),
+    getUserCommunityAccess(admin, user.id),
   ]);
+  // 第七十一阶段：未选小区 / 未通过审批的新用户，大屏给出明确引导而不是空数据或别区数据
+  if (!access.communityId) {
+    return NextResponse.json(
+      { error: "NEEDS_COMMUNITY", message: "请先选择 / 申请加入小区，通过后再查看值班与汇报大屏" },
+      { status: 403 }
+    );
+  }
+  const communityId = access.communityId;
+  const membership = await getCommunityMembership(admin, user.id, communityId);
+  if (membership !== "joined") {
+    return NextResponse.json(
+      { error: "NOT_JOINED", message: "加入申请通过后才能查看值班与汇报大屏" },
+      { status: 403 }
+    );
+  }
   if (!isManagementRole(profile?.role as string | undefined)) {
     return NextResponse.json({ error: "FORBIDDEN", message: "全息大屏仅对居委会 / 物业开放" }, { status: 403 });
   }
@@ -242,6 +262,8 @@ export async function GET() {
 
   return NextResponse.json({
     community_name: communityName(communityId),
+    // 第七十阶段：空社区标记——新建小区无任何本社区议题时，大屏明确显示空社区状态
+    empty: issues.length === 0,
     generated_at: new Date().toISOString(),
     stats: {
       active_issues: activeIssues.length,

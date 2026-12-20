@@ -1,4 +1,5 @@
 import { chatJsonDetailed } from "./llm.ts";
+import { providerFromOutcome, type AgentReplyProvider } from "./agent-source.ts";
 
 /** 他山之石：把案例从“发生过什么”升级成“他们怎么一步步谈拢”。 */
 export interface RoadmapStep {
@@ -17,7 +18,7 @@ export function fallbackRoadmap(templateType: string | null, title: string): Ice
   const key = `${templateType ?? ""} ${title}`;
   if (/电梯|elevator/.test(key)) {
     return {
-      headline: "A 小区加装电梯：把“反对”拆成三个可交换条件",
+      headline: "相似社区加装电梯：把“反对”拆成三个可交换条件",
       deadlock: "高层嫌贵、低层怕挡光，连续两次业主会都没过三分之二。",
       steps: [
         { action: "高层多出 2 万元", detail: "六楼、五楼按 1.4 和 1.2 的系数分摊，把总价缺口补上。" },
@@ -29,7 +30,7 @@ export function fallbackRoadmap(templateType: string | null, title: string): Ice
   }
   if (/停车|车位|parking/.test(key)) {
     return {
-      headline: "B 小区停车位：先分“临时”，再谈“固定”",
+      headline: "相似社区停车位：先分“临时”，再谈“固定”",
       deadlock: "老住户要固定车位，新住户要求每年重抽，双方都不肯退。",
       steps: [
         { action: "先划 20% 访客车位", detail: "任何方案都不能把临时停车需求挤掉。" },
@@ -51,28 +52,61 @@ export function fallbackRoadmap(templateType: string | null, title: string): Ice
   };
 }
 
+export interface RoadmapResult {
+  roadmap: IcebreakerRoadmap;
+  source: "llm" | "rule_fallback";
+  provider: AgentReplyProvider;
+  reason: string | null;
+}
+
+/**
+ * 冷启动建议 / 他山之石路线图：LLM 优先，规则兜底。
+ * 即使知识库暂无可溯源案例，也先让模型基于当前议题与社区上下文给出通用的谈判顺序，
+ * 并明确禁止编造案例；模型失败时才回落规则模板并标注来源。
+ */
 export async function generateRoadmap(
   input: {
     templateType: string | null;
     title: string;
     cases: Array<{ title: string; content: string }>;
+    contextBlock?: string;
   },
   communityId?: string
-): Promise<{ roadmap: IcebreakerRoadmap; source: "llm" | "rule_fallback"; reason: string | null }> {
+): Promise<RoadmapResult> {
   const fallback = fallbackRoadmap(input.templateType, input.title);
-  if (input.cases.length === 0) {
-    return { roadmap: fallback, source: "rule_fallback", reason: "知识库暂无可溯源案例，使用通用谈判路线图" };
-  }
+  const casesBlock =
+    input.cases.length > 0
+      ? `参考案例：\n${input.cases
+          .map((item, index) => `${index + 1}. ${item.title}\n${item.content.slice(0, 500)}`)
+          .join("\n\n")}`
+      : "参考案例：暂无可溯源案例。不要编造具体案例、小区名、人名或数字，只给通用谈判顺序与可验证条件，需要具体数字处保留 XX 占位。";
+
   const result = await chatJsonDetailed(
-    "你是社区谈判案例的解构者。根据给定案例，提炼一条可借鉴的“利益妥协路线图”，不要编造案例中不存在的事实，不宣布谁对谁错。输出 JSON：{\"headline\":\"案例标题\",\"deadlock\":\"当时的死结\",\"steps\":[{\"action\":\"做法\",\"detail\":\"具体数字或条件\"}],\"takeaway\":\"一句可迁移的经验\"}。steps 必须是 3 步。",
-    `当前议题：${input.title}\n类型：${input.templateType ?? "通用"}\n参考案例：\n${input.cases
-      .map((item, index) => `${index + 1}. ${item.title}\n${item.content.slice(0, 500)}`)
-      .join("\n\n")}`,
-    undefined,
+    [
+      "你是社区谈判案例的解构者。根据给定案例与当前上下文，提炼一条可借鉴的“利益妥协路线图”。",
+      "铁律：不编造案例中不存在的事实，不宣布谁对谁错，不评价任何一方，不引用其它小区的真实人名或议题标题。",
+      '输出 JSON：{"headline":"路线图标题","deadlock":"当时的死结","steps":[{"action":"做法","detail":"具体条件或占位"}],"takeaway":"一句可迁移的经验"}。steps 必须是 3 步。',
+    ].join("\n"),
+    [
+      input.contextBlock ?? "",
+      `当前议题：${input.title}`,
+      `类型：${input.templateType ?? "通用"}`,
+      casesBlock,
+      "请结合当前社区与议题语境生成路线图，只返回 JSON。",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+    AbortSignal.timeout(15000),
     communityId
   );
+
   if (!result.data) {
-    return { roadmap: fallback, source: "rule_fallback", reason: result.error };
+    return {
+      roadmap: fallback,
+      source: "rule_fallback",
+      provider: "rule",
+      reason: result.notice ?? result.error ?? "生成模型暂不可用，已使用通用谈判路线图",
+    };
   }
   const data = result.data;
   const steps = Array.isArray(data.steps)
@@ -83,7 +117,7 @@ export async function generateRoadmap(
         .slice(0, 4)
     : [];
   if (steps.length < 2) {
-    return { roadmap: fallback, source: "rule_fallback", reason: "模型返回的路线图不完整" };
+    return { roadmap: fallback, source: "rule_fallback", provider: "rule", reason: "模型返回的路线图不完整" };
   }
   return {
     roadmap: {
@@ -93,6 +127,7 @@ export async function generateRoadmap(
       takeaway: typeof data.takeaway === "string" ? data.takeaway.slice(0, 160) : fallback.takeaway,
     },
     source: "llm",
+    provider: providerFromOutcome(result.source),
     reason: null,
   };
 }

@@ -4,6 +4,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isManagementRole } from "@/lib/roles";
 import { getUserCommunity, getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
 import { communityName } from "@/lib/community";
+import { detectCrossCommunityRequest, routeMasterIntent } from "@/lib/intent-router";
+import { sourceLabel } from "@/lib/agent-source";
 import { loadCareRadar } from "@/lib/server/care-radar";
 import {
   buildProactiveCards,
@@ -199,7 +201,45 @@ export async function POST(request: Request) {
     });
   }
 
+  const master = routeMasterIntent({ text: message, side: "management" });
+  const currentName = communityName(context.communityId);
+  const cross = detectCrossCommunityRequest(message, context.communityId, currentName);
+  if (cross) {
+    return NextResponse.json(
+      {
+        error: "CROSS_COMMUNITY",
+        message: `不能跨小区查看或操作「${cross.communityName}」，请先切换到当前小区（${currentName}）。`,
+        routing: {
+          intent: "cross_community_rejected",
+          intent_label: "跨社区拒绝",
+          community_id: context.communityId,
+          community_name: currentName,
+          context: "主任台",
+          source: "rule",
+          source_label: sourceLabel("template", "template"),
+        },
+      },
+      { status: 403 }
+    );
+  }
   const intent = parseIntent(message);
   const reply = buildReply(intent, briefing);
-  return NextResponse.json({ reply, intent, briefing });
+  return NextResponse.json({
+    reply,
+    intent,
+    briefing,
+    routing: {
+      intent: master.intent,
+      intent_label: master.label,
+      agent: master.agent,
+      scene: master.scene,
+      community_id: context.communityId,
+      community_name: currentName,
+      context: "主任台",
+      source: "rule",
+      source_type: "template",
+      source_label: sourceLabel("template", "template"),
+      requires_confirmation: master.requires_confirmation,
+    },
+  });
 }

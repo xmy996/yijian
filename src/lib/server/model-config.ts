@@ -183,6 +183,25 @@ export async function upsertModelConfig(
   };
 }
 
+/** 清空本社区 BYOK 配置，回到平台默认模型（用于清理失效/测试配置）。 */
+export async function clearModelConfig(
+  admin: ReturnType<typeof createAdminClient>,
+  communityId: string,
+  actorId: string
+): Promise<void> {
+  const { error } = await admin.from("community_model_configs").delete().eq("community_id", communityId);
+  if (error) throw error;
+  clearModelConfigCache(communityId);
+  await admin.from("audit_logs").insert({
+    actor_id: actorId,
+    action: "model_config_cleared",
+    target_type: "community",
+    // audit_logs.target_id 是 uuid；社区 id 可能不是 uuid，放 metadata
+    target_id: null,
+    metadata: { community_id: communityId },
+  });
+}
+
 export interface ConnectionTestResult {
   ok: boolean;
   status: number | null;

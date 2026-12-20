@@ -2,13 +2,18 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isManagementRole } from "@/lib/roles";
-import { getUserCommunity, getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
+import { getUserCommunityAccess, getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
+import { getCommunityMembership } from "@/lib/server/community-membership";
+import { getMaskedModelConfig } from "@/lib/server/model-config";
 import { communityName } from "@/lib/community";
 import { chatJsonDetailed } from "@/lib/llm";
 import { buildBroadcastFallback, normalizeBroadcast } from "@/lib/dashboard-visual";
 
 const CACHE_TTL = 10 * 60 * 1000;
-const cache = new Map<string, { at: number; text: string; ai: boolean }>();
+const cache = new Map<
+  string,
+  { at: number; fingerprint: string; text: string; ai: boolean; source: string; provider: string }
+>();
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -22,17 +27,42 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 
   const admin = createAdminClient();
-  const [{ data: profile }, communityId] = await Promise.all([
+  const [{ data: profile }, access] = await Promise.all([
     admin.from("profiles").select("role").eq("id", user.id).maybeSingle(),
-    getUserCommunity(admin, user.id),
+    getUserCommunityAccess(admin, user.id),
   ]);
   if (!isManagementRole(profile?.role as string | undefined)) {
-    return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+    return NextResponse.json({ error: "FORBIDDEN", message: "仅主持人/管理员可查看大屏播报" }, { status: 403 });
+  }
+  if (!access.communityId) {
+    return NextResponse.json(
+      { error: "NEEDS_COMMUNITY", message: "请先选择 / 申请加入小区" },
+      { status: 403 }
+    );
+  }
+  const communityId = access.communityId;
+  const membership = await getCommunityMembership(admin, user.id, communityId);
+  if (membership !== "joined") {
+    return NextResponse.json(
+      { error: "NOT_JOINED", message: "加入申请通过后才能查看本小区大屏播报" },
+      { status: 403 }
+    );
   }
 
+  // 缓存与当前 BYOK 配置指纹绑定：切换/清空 BYOK 后立即失效，确保失败能如实提示
+  const masked = await getMaskedModelConfig(communityId);
+  const fingerprint = `${masked.updated_at ?? "none"}|${masked.llm_base_url ?? ""}|${masked.llm_model ?? ""}|${
+    masked.has_llm_key ? "1" : "0"
+  }`;
   const cached = cache.get(communityId);
-  if (cached && Date.now() - cached.at < CACHE_TTL) {
-    return NextResponse.json({ broadcast: cached.text, ai: cached.ai, cached: true });
+  if (cached && cached.fingerprint === fingerprint && Date.now() - cached.at < CACHE_TTL) {
+    return NextResponse.json({
+      broadcast: cached.text,
+      ai: cached.ai,
+      source: cached.source,
+      provider: cached.provider,
+      cached: true,
+    });
   }
 
   const { data: issueRows } = await admin
@@ -107,6 +137,17 @@ export async function GET() {
   // 拦住模型把“0 件”写成“零件”这类数字口误
   const text = raw.replace(/零件/g, "0 件").replace(/零次/g, "0 次");
   const ai = Boolean(result.data);
-  cache.set(communityId, { at: Date.now(), text, ai });
-  return NextResponse.json({ broadcast: text, ai });
+  // 第七十阶段：明确标注本次播报来源（AI 生成 / 社区 BYOK / 平台默认 / 规则兜底）
+  const source = ai ? "ai" : "rule_fallback";
+  const provider = ai ? (result.source === "community" ? "community" : result.source === "platform" ? "platform" : "rule") : "rule";
+  // 仅缓存成功的 AI 播报；失败/兜底不缓存，避免掩盖故障或配置修复后的恢复
+  if (ai) cache.set(communityId, { at: Date.now(), fingerprint, text, ai, source, provider });
+  else cache.delete(communityId);
+  return NextResponse.json({
+    broadcast: text,
+    ai,
+    source,
+    provider,
+    notice: ai ? null : (result.notice ?? result.error ?? null),
+  });
 }

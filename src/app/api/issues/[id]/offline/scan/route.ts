@@ -89,7 +89,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       signed_count: null,
       confidence: null,
       note: null,
-      message: result.error ?? "识别失败，请手动填写现场签字人数",
+      message: result.notice ?? result.error ?? "识别失败，请手动填写现场签字人数",
     });
   }
 

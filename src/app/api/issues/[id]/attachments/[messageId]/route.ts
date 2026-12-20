@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
 import { attachmentFromPayload } from "@/lib/attachments";
@@ -19,6 +20,12 @@ export async function GET(
   const admin = createAdminClient();
 
   if (!context) {
+    // 已登录但取不到上下文（跨小区 / 未选小区 / 非成员）：一律按不存在处理，避免附件越权
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
     // 访客：仅允许读取确实存在、且未撤回的公开议题附件
     const { data: issueRow } = await admin.from("issues").select("id").eq("id", id).maybeSingle();
     if (!issueRow) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });

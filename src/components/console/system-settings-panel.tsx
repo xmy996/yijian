@@ -246,6 +246,30 @@ export function SystemSettingsPanel({
     }
   }
 
+  async function clearModelConfigHandler() {
+    if (modelBusy) return;
+    setModelBusy(true);
+    setModelNotice(null);
+    try {
+      const response = await fetch("/api/community/model-config", { method: "DELETE" });
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        config?: ModelConfig;
+      };
+      if (!response.ok) throw new Error(payload.message ?? payload.error ?? "清空失败");
+      if (payload.config) setModelConfig(payload.config);
+      setModelDirty({ ...EMPTY_DIRTY });
+      setModelInput(EMPTY_MODEL_INPUT);
+      setModelNotice("已清空本社区 BYOK 配置，后续 AI 交互将使用平台默认模型。");
+    } catch (reason) {
+      setModelNotice(reason instanceof Error ? reason.message : "清空失败");
+    } finally {
+      setModelBusy(false);
+    }
+  }
+
   async function testModelConfig() {
     setModelTestBusy(true);
     setModelTestResult(null);
@@ -650,6 +674,15 @@ export function SystemSettingsPanel({
               className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50"
             >
               {modelBusy ? "保存中…" : "保存 AI 模型配置"}
+            </button>
+            <button
+              type="button"
+              data-testid="model-config-clear"
+              onClick={() => void clearModelConfigHandler()}
+              disabled={modelBusy}
+              className="rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-medium text-stone-600 disabled:opacity-50"
+            >
+              清空 BYOK 并切回平台默认
             </button>
           </div>
           {modelConfig?.updated_at && (

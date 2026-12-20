@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
+import { loadAgentPromptContext } from "@/lib/server/agent-context";
 import {
   buildStressTestWithLLm,
   evaluateConvergence,
@@ -79,7 +80,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       boundaries: normalizeBoundaries(card.acceptable_boundaries),
     };
   } else if (typeof body.raw_text === "string" && body.raw_text.trim()) {
-    const parsed = await translatePositionCardWithLLm(body.raw_text, profile.expression_style, context.communityId);
+    const promptContext = await loadAgentPromptContext(admin, {
+      userId: context.userId,
+      communityId: context.communityId,
+      issueId: id,
+      surfaceLabel: "压力测试",
+      profile: { display_name: context.displayName, role: context.role },
+    });
+    const parsed = await translatePositionCardWithLLm(
+      body.raw_text,
+      profile.expression_style,
+      context.communityId,
+      promptContext.promptBlock
+    );
     target = {
       id: "draft",
       author_name: context.displayName,

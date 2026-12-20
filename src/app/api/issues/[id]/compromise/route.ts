@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
+import { loadAgentPromptContext } from "@/lib/server/agent-context";
 import { chatJsonDetailed } from "@/lib/llm";
 import { guardAiRequest } from "@/lib/server/ai-quota";
 import { computeGaps, extractInterestValues, formatMetric, normalizeMetricDefinitions } from "@/lib/interest-metrics";
@@ -116,9 +117,16 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   let source: CompromiseSuggestion["source"] = "rule_fallback";
   let fallbackReason: string | null = "生成模型不可用，已使用固定规则组织提示";
 
+  const promptContext = await loadAgentPromptContext(admin, {
+    userId: context.userId,
+    communityId: context.communityId,
+    issueId: id,
+    surfaceLabel: "折中台阶说明",
+    profile: { display_name: context.displayName, role: context.role },
+  });
   const llm = await chatJsonDetailed(
     "你是社区议事主持人小议。你只能把程序已经算好的折中台阶解释为温和、直白的居民话术，不评价谁对谁错，不推荐选项，不替任何一方接受。输出 JSON：{\"host_note\":\"80字以内说明\"}。不要创造新的金额、比例、补贴政策和历史事实，host_note 中不要出现阿拉伯数字。",
-    `真实差距：${gap.label}，最低 ${gap.min}${gap.unit}，最高 ${gap.max}${gap.unit}，差距 ${gap.gap}${gap.unit}。\n僵局依据：${loop.reason}。\n可选台阶：${options.map((option) => `${option.title}：${option.detail}`).join("\n")}\n请只写一段说明：这些是可以拒绝的讨论台阶，各方可自行选择或另提条件。`,
+    `${promptContext.promptBlock}\n真实差距：${gap.label}，最低 ${gap.min}${gap.unit}，最高 ${gap.max}${gap.unit}，差距 ${gap.gap}${gap.unit}。\n僵局依据：${loop.reason}。\n可选台阶：${options.map((option) => `${option.title}：${option.detail}`).join("\n")}\n请只写一段说明：这些是可以拒绝的讨论台阶，各方可自行选择或另提条件。`,
     undefined,
     context.communityId
   );
@@ -128,7 +136,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     source = "llm";
     fallbackReason = null;
   } else if (llm.error) {
-    fallbackReason = llm.error;
+    fallbackReason = llm.notice ?? llm.error;
   } else {
     fallbackReason = "模型话术未通过校验，已使用固定规则提示";
   }

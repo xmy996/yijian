@@ -387,6 +387,15 @@ html.senior-mode .speak-button {
   transform-origin: center;
 }
 
+/* 第六十七阶段：统一小议头像动效——聊天头像、个人页、能力层与悬浮小议同一套呼吸/眨眼 */
+.yj-face-avatar svg {
+  display: block;
+}
+
+.yj-face-avatar .yj-mascot-float {
+  animation: yj-mascot-float 4.2s ease-in-out infinite;
+}
+
 /* 火药味：汗珠缓缓滑落 */
 @keyframes yj-sweat-drip {
   0% {

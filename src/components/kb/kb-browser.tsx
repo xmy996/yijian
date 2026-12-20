@@ -21,8 +21,8 @@ const LAYER_STYLE: Record<string, string> = {
   procedural: "bg-violet-100 text-violet-800",
 };
 
-export function KbBrowser({ initialEntryId }: { initialEntryId?: string | null }) {
-  const [tab, setTab] = useState<KbLayer>("normative");
+export function KbBrowser({ initialEntryId, initialTab }: { initialEntryId?: string | null; initialTab?: KbLayer | null }) {
+  const [tab, setTab] = useState<KbLayer>(initialTab ?? "normative");
   const [query, setQuery] = useState("");
   const [activeQuery, setActiveQuery] = useState("");
   const [entries, setEntries] = useState<KbEntry[]>([]);

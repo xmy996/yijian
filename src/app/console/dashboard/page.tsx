@@ -1,344 +1,202 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSpeech } from "@/lib/use-speech";
-import type { BuildingStatus } from "@/lib/dashboard-visual";
+import { BUILDING_LABELS, pickDutyCards, type BuildingStatus } from "@/lib/dashboard-visual";
+import { buildDutyInsight } from "@/lib/dashboard-insight";
+import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
+import type { ActionCard, AgentId } from "@/lib/agent-router";
+import { sourceLabel } from "@/lib/agent-source";
+
+interface BuildingEntry {
+  label: string;
+  status: BuildingStatus;
+  hours_silent: number | null;
+  top_issue: { id: string; title: string; stage?: string; hours_silent?: number } | null;
+}
 
 interface DashboardPayload {
   community_name: string;
   generated_at: string;
+  empty?: boolean;
   stats: {
     active_issues: number;
     month_messages: number;
-    today_messages: number;
-    month_closed: number;
-    month_consensus: number;
+    today_messages?: number;
+    month_closed?: number;
+    month_consensus?: number;
     consensus_rate: number;
     silent_issues: number;
-    warm_moments: number;
   };
-  hot_issues: Array<{
-    id: string;
-    title: string;
-    stage: string;
-    messages: number;
-    hours_silent: number;
-    heat: number;
-    building: string;
-  }>;
-  buildings: Array<{
-    label: string;
-    status: BuildingStatus;
-    messages: number;
-    active_count: number;
-    warn_count: number;
-    risk_count: number;
-    hours_silent: number | null;
-    top_issue: { id: string; title: string; stage: string; messages: number; hours_silent: number } | null;
-    issues: Array<{ id: string; title: string; stage: string; messages: number; hours_silent: number }>;
-    ownership: {
-      owners: number;
-      tenants: number;
-      family: number;
-      total: number;
-      tenant_share: number;
-      warning: boolean;
-    };
-  }>;
+  hot_issues?: Array<{ id: string; title: string; stage?: string; building?: string; heat?: number }>;
+  buildings: BuildingEntry[];
   alerts: Array<{
     id: string;
-    issue_id: string;
+    issue_id?: string;
     level: "danger" | "warn";
-    building: string;
+    building?: string;
     title: string;
-    stage: string;
     hours_silent: number;
     text: string;
   }>;
-  latest_events: Array<{
-    id: string;
-    issue_id: string;
-    issue_title: string;
-    body: string;
-    at: string;
-    building: string;
-  }>;
+  latest_events: Array<{ id: string; issue_title: string; body: string; at: string; building?: string }>;
   heroes: Array<{
     id: string;
     name: string;
-    role_label: string;
-    stat_value: number;
-    stat_label: string;
-    deed: string;
-    score: number;
-    avatar_seed: string;
+    role_label?: string;
+    deed?: string;
+    stat_value?: number;
+    stat_label?: string;
   }>;
-  warm_moments: Array<{
-    id: string;
-    title: string;
-    author_name: string;
-    helper_name: string;
-    at: string;
-  }>;
-  broadcast_seed: string;
-  quote: string;
+  warm_moments: Array<{ id: string; title: string; author_name: string; helper_name: string; at: string }>;
+  broadcast_seed?: string;
+  quote?: string;
 }
 
-const STAGE_LABEL: Record<string, string> = {
-  DRAFT: "发起准入",
-  FRAMING: "议题塑形",
-  POSITIONING: "立场表达",
-  HYBRIDIZING: "方案盲评",
-  CONSOLIDATING: "共识固化",
-  PAUSED: "休会",
-  PAUSED_REPORT: "阶段报告",
+interface DutyItem {
+  id: string;
+  agentLabel: string;
+  title: string;
+  reason: string;
+  suggestion: string;
+  card?: ActionCard;
+}
+
+type DashboardMode = "duty" | "report";
+
+const AGENT_LABEL: Record<AgentId, string> = {
+  fidelity: "履约执行",
+  director: "主任智能体",
+  compliance: "合规证据",
+  knowledge: "知识判例",
+  xiaoyi: "公共主持",
+  companion: "私人议小伴",
 };
 
-const STATUS_META: Record<
-  BuildingStatus,
-  { label: string; dot: string; ring: string; tile: string; text: string; glow: string }
-> = {
-  active: {
-    label: "活跃",
-    dot: "bg-emerald-400",
-    ring: "ring-emerald-400/35",
-    tile: "border-emerald-400/25 bg-emerald-400/[0.06]",
-    text: "text-emerald-300",
-    glow: "0 0 26px -6px rgba(52,211,153,.55)",
-  },
-  warn: {
-    label: "转冷",
-    dot: "bg-orange-400",
-    ring: "ring-orange-400/40",
-    tile: "border-orange-400/30 bg-orange-400/[0.07]",
-    text: "text-orange-300",
-    glow: "0 0 26px -6px rgba(251,146,60,.6)",
-  },
-  risk: {
-    label: "静默预警",
-    dot: "bg-rose-500",
-    ring: "ring-rose-500/45",
-    tile: "border-rose-500/40 bg-rose-500/[0.09]",
-    text: "text-rose-300",
-    glow: "0 0 30px -4px rgba(244,63,94,.65)",
-  },
-  idle: {
-    label: "无议题",
-    dot: "bg-cyan-200/40",
-    ring: "ring-cyan-400/10",
-    tile: "border-cyan-400/10 bg-[#04121d]/40",
-    text: "text-cyan-100/35",
-    glow: "none",
-  },
+const STATUS_META: Record<BuildingStatus, { label: string; strong: string; weak: string; badge: string }> = {
+  risk: { label: "静默", strong: "border-rose-500/50 bg-rose-500/15 text-white", weak: "", badge: "bg-rose-500 text-white" },
+  warn: { label: "转冷", strong: "border-orange-400/45 bg-orange-400/10 text-white", weak: "", badge: "bg-orange-400 text-[#1f1200]" },
+  active: { label: "活跃", strong: "", weak: "border-white/5 bg-white/[0.02] text-white/45", badge: "bg-emerald-400/80 text-[#052e1f]" },
+  idle: { label: "无议题", strong: "", weak: "border-white/5 bg-white/[0.02] text-white/35", badge: "bg-white/10 text-white/45" },
 };
 
-function formatTime(value: string): string {
+const STATUS_RANK: Record<BuildingStatus, number> = { risk: 0, warn: 1, active: 2, idle: 3 };
+
+function formatEventTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" });
+  const now = new Date();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  return sameDay ? `${hh}:${mm}` : `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`;
 }
 
-function heroTint(seed: string): string {
-  let hash = 0;
-  for (let index = 0; index < seed.length; index += 1) hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
-  const hue = 160 + (hash % 60);
-  return `linear-gradient(145deg, hsl(${hue} 70% 42%), hsl(${hue + 40} 80% 30%))`;
+function suggestionForBuilding(entry: BuildingEntry): string {
+  if (entry.status === "risk") return "让小议发一条温和提醒（需在主任台确认后才会发出）。";
+  if (entry.status === "warn") return "在议题群补一条事实或邀请相关方发言，避免滑向静默。";
+  if (entry.status === "active") return "状态正常，保持关注即可。";
+  return "暂无进行中议题；可在社区大群 @小议 发起。";
 }
 
-/** 让列表缓慢自动上滚：主任不操作也能轮播到最新一条 */
-function useAutoScroll<T extends HTMLElement>(dependency: unknown) {
-  const ref = useRef<T | null>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const timer = window.setInterval(() => {
-      const max = node.scrollHeight - node.clientHeight;
-      if (max <= 8) return;
-      const next = node.scrollTop + Math.max(36, node.clientHeight * 0.22);
-      node.scrollTo({ top: next >= max - 4 ? 0 : next, behavior: "smooth" });
-    }, 4200);
-    return () => window.clearInterval(timer);
-  }, [dependency]);
-  return ref;
-}
-
-function MetricCard({
-  label,
-  value,
-  unit,
-  note,
-  tone,
-  testId,
-}: {
-  label: string;
-  value: number | string;
-  unit: string;
-  note: string;
-  tone: string;
-  testId: string;
-}) {
-  return (
-    <div className="min-w-0 rounded-xl border border-cyan-400/12 bg-[#04121d]/60 px-3 py-2">
-      <p className="text-[11px] tracking-[0.28em] text-cyan-100/45">{label}</p>
-      <p className={`yj-num mt-1 flex items-baseline gap-1 font-black leading-none ${tone}`}>
-        <span data-testid={testId} className="text-5xl xl:text-6xl">
-          {value}
-        </span>
-        <span className="text-sm font-medium text-cyan-100/45">{unit}</span>
-      </p>
-      <p className="mt-1 truncate text-[10px] text-cyan-100/35">{note}</p>
-    </div>
-  );
-}
-
-function BuildingTile({
-  entry,
-  focused,
-  onFocus,
-}: {
-  entry: DashboardPayload["buildings"][number];
-  focused: boolean;
-  onFocus: () => void;
-}) {
-  const meta = STATUS_META[entry.status];
-  return (
-    <button
-      type="button"
-      data-testid="dashboard-building"
-      data-status={entry.status}
-      onClick={onFocus}
-      title={entry.top_issue ? `${entry.top_issue.title}｜已静默 ${entry.top_issue.hours_silent} 小时` : "这栋楼暂无进行中议题"}
-      className={`group relative min-h-0 rounded-xl border p-2.5 text-left transition ${meta.tile} ${
-        focused ? `ring-2 ${meta.ring}` : "ring-1 ring-transparent hover:ring-cyan-400/25"
-      }`}
-      style={{ boxShadow: meta.glow }}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-sm font-semibold tracking-wider text-white/90">{entry.label}</span>
-        <span className="flex items-center gap-1.5">
-          <span
-            className={`h-2.5 w-2.5 rounded-full ${meta.dot}`}
-            style={entry.status === "idle" ? undefined : { animation: "yj-breathe 2.4s ease-in-out infinite" }}
-          />
-          <span className={`text-[10px] ${meta.text}`}>{meta.label}</span>
-        </span>
-      </div>
-      <p className="mt-1.5 text-[11px] leading-4 text-cyan-100/55">
-        {entry.issues.length > 0 ? (
-          <>
-            <b className="text-base text-white/90">{entry.issues.length}</b> 个议题
-            {entry.messages > 0 && <span className="ml-1.5 text-cyan-100/35">近7天 {entry.messages} 条</span>}
-          </>
-        ) : (
-          <span className="text-cyan-100/25">暂无议题</span>
-        )}
-      </p>
-      <p className="mt-1 line-clamp-2 min-h-[2rem] text-[11px] leading-4 text-cyan-50/70">
-        {entry.top_issue?.title ?? "—"}
-      </p>
-      <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[9px]">
-        <span className="text-cyan-100/30">
-          {entry.hours_silent === null ? "—" : `静默 ${entry.hours_silent}h`}
-        </span>
-        <span className="flex gap-1">
-          {entry.active_count > 0 && <span className="text-emerald-300/80">●{entry.active_count}</span>}
-          {entry.warn_count > 0 && <span className="text-orange-300/90">●{entry.warn_count}</span>}
-          {entry.risk_count > 0 && <span className="text-rose-400">●{entry.risk_count}</span>}
-        </span>
-      </div>
-      {entry.ownership.total > 0 && (
-        <div className="mt-1.5 border-t border-white/5 pt-1.5">
-          <div className="flex h-1.5 overflow-hidden rounded-full bg-white/10">
-            <span
-              className="bg-emerald-400/75"
-              style={{ width: `${(entry.ownership.owners / entry.ownership.total) * 100}%` }}
-            />
-            <span
-              className="bg-amber-400/85"
-              style={{ width: `${(entry.ownership.tenants / entry.ownership.total) * 100}%` }}
-            />
-            <span
-              className="bg-cyan-300/60"
-              style={{ width: `${(entry.ownership.family / entry.ownership.total) * 100}%` }}
-            />
-          </div>
-          <p className="mt-0.5 flex items-center justify-between font-mono text-[9px]">
-            <span className="text-emerald-300/70">业主 {entry.ownership.owners}</span>
-            <span className={entry.ownership.warning ? "text-rose-300" : "text-amber-300/80"}>
-              租户 {entry.ownership.tenants}
-              {entry.ownership.warning ? " · 业主缺席" : ""}
-            </span>
-          </p>
-        </div>
-      )}
-    </button>
-  );
-}
-
-export default function HolographicDashboardPage() {
+/**
+ * 第六十八阶段：智能洞察屏两种模式彻底分屏。
+ * - 值班模式：只回答“哪里需要人”——3 个指标 + Top3 待处理 + 异常楼栋列表；
+ *   不显示共识率、英雄榜、暖邻、金句、AI 态势大卡、最新动态、播报装饰。
+ * - 汇报模式：给街道办/领导看——本期治理成效一句话 + 共识率/结案/共识数 + 英雄榜、
+ *   暖邻瞬间、社区金句、月度大事记、全部楼栋态势；不显示 Top3 与值班播报。
+ */
+export default function InsightDashboardPage() {
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [agentCards, setAgentCards] = useState<ActionCard[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [heroIndex, setHeroIndex] = useState(0);
-  const [warmIndex, setWarmIndex] = useState(0);
-  const [clock, setClock] = useState(() => new Date());
+  const [communityGate, setCommunityGate] = useState<string | null>(null);
   const [broadcast, setBroadcast] = useState("");
   const [broadcastAi, setBroadcastAi] = useState(false);
-  const [typed, setTyped] = useState("");
-  const [focusBuilding, setFocusBuilding] = useState<string | null>(null);
+  const [broadcastSource, setBroadcastSource] = useState<"ai" | "rule_fallback">("rule_fallback");
+  const [broadcastProvider, setBroadcastProvider] = useState("rule");
+  const [mode, setMode] = useState<DashboardMode>("duty");
+  const [openBuilding, setOpenBuilding] = useState<string | null>(null);
+  const [dutyBusyId, setDutyBusyId] = useState<string | null>(null);
+  const [dutyNotice, setDutyNotice] = useState<string | null>(null);
   const { supported: ttsSupported, speakingId, speak, stop } = useSpeech();
 
-  async function load() {
-    try {
-      const response = await fetch("/api/console/dashboard", { cache: "no-store" });
-      const payload = (await response.json()) as DashboardPayload & { message?: string; error?: string };
-      if (!response.ok) throw new Error(payload.message ?? payload.error ?? "大屏数据加载失败");
-      setData(payload);
-      setError(null);
-      if (!broadcast) setBroadcast(payload.broadcast_seed);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "大屏数据加载失败");
-    }
-  }
-
   useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const response = await fetch("/api/console/dashboard", { cache: "no-store" });
+        const payload = (await response.json()) as DashboardPayload & { message?: string; error?: string };
+        if (!response.ok) {
+          // 第七十一阶段：未选小区 / 待审批 → 显示明确引导与入口
+          if (payload.error === "NEEDS_COMMUNITY" || payload.error === "NOT_JOINED") {
+            if (active) {
+              setCommunityGate(payload.message ?? "请先选择 / 申请加入小区");
+              setError(null);
+            }
+            return;
+          }
+          throw new Error(payload.message ?? payload.error ?? "值班屏数据加载失败");
+        }
+        if (!active) return;
+        setCommunityGate(null);
+        setData(payload);
+        setError(null);
+        setBroadcast((prev) => prev || payload.broadcast_seed || "");
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : "值班屏数据加载失败");
+      }
+    }
     void load();
     const timer = window.setInterval(() => void load(), 20000);
-    return () => window.clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(new Date()), 1000);
-    return () => window.clearInterval(timer);
+    let active = true;
+    async function loadDuty() {
+      try {
+        const response = await fetch("/api/agent?side=management", { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = (await response.json()) as { cards?: ActionCard[] };
+        if (active) setAgentCards(payload.cards ?? []);
+      } catch {
+        // 行动卡不可用时，用静默预警兜底
+      }
+    }
+    void loadDuty();
+    const timer = window.setInterval(() => void loadDuty(), 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
-  useEffect(() => {
-    if (!data || data.heroes.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setHeroIndex((current) => (current + 1) % data.heroes.length);
-    }, 9000);
-    return () => window.clearInterval(timer);
-  }, [data]);
-
-  useEffect(() => {
-    if (!data || data.warm_moments.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setWarmIndex((current) => (current + 1) % data.warm_moments.length);
-    }, 7000);
-    return () => window.clearInterval(timer);
-  }, [data]);
-
-  // AI 播报：先展示规则底稿，模型返回后替换
   useEffect(() => {
     let active = true;
     async function loadBroadcast() {
       try {
         const response = await fetch("/api/console/dashboard/broadcast", { cache: "no-store" });
         if (!response.ok) return;
-        const payload = (await response.json()) as { broadcast?: string; ai?: boolean };
+        const payload = (await response.json()) as {
+          broadcast?: string;
+          ai?: boolean;
+          source?: "ai" | "rule_fallback";
+          provider?: string;
+        };
         if (active && payload.broadcast) {
           setBroadcast(payload.broadcast);
-          setBroadcastAi(Boolean(payload.ai));
+          const ai = Boolean(payload.ai);
+          setBroadcastAi(ai);
+          setBroadcastSource(payload.source ?? (ai ? "ai" : "rule_fallback"));
+          setBroadcastProvider(payload.provider ?? (ai ? "platform" : "rule"));
         }
       } catch {
         // 保持规则底稿
@@ -352,312 +210,549 @@ export default function HolographicDashboardPage() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!broadcast) return;
-    setTyped("");
-    let cursor = 0;
-    const timer = window.setInterval(() => {
-      cursor += 1;
-      setTyped(broadcast.slice(0, cursor));
-      if (cursor >= broadcast.length) window.clearInterval(timer);
-    }, 42);
-    return () => window.clearInterval(timer);
-  }, [broadcast]);
+  const buildings = useMemo<BuildingEntry[]>(() => {
+    if (data?.buildings && data.buildings.length > 0) {
+      return BUILDING_LABELS.map((label) => {
+        const found = data.buildings.find((item) => item.label === label);
+        return found ?? { label, status: "idle" as BuildingStatus, hours_silent: null, top_issue: null };
+      });
+    }
+    return BUILDING_LABELS.map((label) => ({
+      label,
+      status: "idle" as BuildingStatus,
+      hours_silent: null,
+      top_issue: null,
+    }));
+  }, [data]);
 
-  const latestEvents = data?.latest_events ?? [];
-  const alerts = data?.alerts ?? [];
-  const eventScrollRef = useAutoScroll<HTMLDivElement>(latestEvents.length);
-  const alertScrollRef = useAutoScroll<HTMLDivElement>(alerts.length);
-  const hero = data?.heroes[heroIndex % Math.max(1, data.heroes.length)] ?? null;
-  const warm = data?.warm_moments[warmIndex % Math.max(1, data.warm_moments.length)] ?? null;
-
-  const rate = data?.stats.consensus_rate ?? 0;
-  const focus = useMemo(
-    () => data?.buildings.find((item) => item.label === focusBuilding && item.top_issue) ?? null,
-    [data, focusBuilding]
+  const sortedBuildings = useMemo(
+    () =>
+      buildings.slice().sort((a, b) => {
+        const rank = STATUS_RANK[a.status] - STATUS_RANK[b.status];
+        if (rank !== 0) return rank;
+        return buildings.indexOf(a) - buildings.indexOf(b);
+      }),
+    [buildings]
   );
-  const dangerCount = alerts.filter((alert) => alert.level === "danger").length;
-  const warnCount = alerts.filter((alert) => alert.level === "warn").length;
+  const abnormalBuildings = useMemo(
+    () => sortedBuildings.filter((entry) => entry.status === "risk" || entry.status === "warn"),
+    [sortedBuildings]
+  );
+  const normalCount = buildings.length - abnormalBuildings.length;
+
+  const latestEvents = useMemo(() => (data?.latest_events ?? []).slice(0, 8), [data]);
+
+  const dutyItems = useMemo<DutyItem[]>(() => {
+    const picked: DutyItem[] = pickDutyCards(agentCards, 3).map((card) => ({
+      id: card.id,
+      agentLabel: AGENT_LABEL[card.agent] ?? "主任智能体",
+      title: card.title,
+      reason: card.basis ?? card.detail,
+      suggestion: card.confirm_label ?? card.primary?.label ?? "确认发送",
+      card,
+    }));
+    if (picked.length < 3) {
+      for (const alert of data?.alerts ?? []) {
+        if (picked.length >= 3) break;
+        if (picked.some((item) => item.title.includes(alert.title))) continue;
+        picked.push({
+          id: `alert-${alert.id}`,
+          agentLabel: "主任智能体",
+          title: `静默 · ${alert.title}`,
+          reason: alert.text || `已静默 ${alert.hours_silent} 小时`,
+          suggestion: "让小议发温和提醒（去主任台确认）",
+        });
+      }
+    }
+    return picked.slice(0, 3);
+  }, [agentCards, data]);
+
+  const insight = useMemo(
+    () =>
+      buildDutyInsight({
+        stats: data?.stats
+          ? {
+              active_issues: data.stats.active_issues,
+              silent_issues: data.stats.silent_issues,
+              month_messages: data.stats.month_messages,
+            }
+          : null,
+        buildings,
+        duty: dutyItems.map((item) => ({ id: item.id, title: item.title, agentLabel: item.agentLabel, reason: item.reason })),
+      }),
+    [data, buildings, dutyItems]
+  );
+
+  async function handleDuty(item: DutyItem) {
+    if (dutyBusyId) return;
+    setDutyNotice(null);
+    const card = item.card;
+    const action = card?.primary?.action;
+    if (card && action === "confirm_nudge") {
+      setDutyBusyId(item.id);
+      try {
+        const response = await fetch("/api/agent/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action,
+            payload: { ...(card.primary?.payload ?? {}), card_id: card.id, agent: card.agent, kind: card.kind },
+          }),
+        });
+        const payload = (await response.json()) as { ok?: boolean; message?: string; error?: string };
+        if (!response.ok || !payload.ok) throw new Error(payload.message ?? payload.error ?? "处理失败");
+        setAgentCards((prev) => prev.filter((entry) => entry.id !== item.id));
+        setDutyNotice(`已确认并处理：${item.title}`);
+      } catch (reason) {
+        setDutyNotice(reason instanceof Error ? reason.message : "处理失败");
+      } finally {
+        setDutyBusyId(null);
+      }
+      return;
+    }
+    window.location.href = "/console";
+  }
+
+  const stats = data?.stats;
+  const activeIssues = stats?.active_issues ?? 0;
+  const monthMessages = stats?.month_messages ?? 0;
+  const silentIssues = stats?.silent_issues ?? 0;
+  const rawRate = stats?.consensus_rate;
+  const consensusRate = rawRate == null ? "—" : `${Math.round(rawRate > 1 ? rawRate : rawRate * 100)}%`;
+  const monthClosed = stats?.month_closed ?? 0;
+  const monthConsensus = stats?.month_consensus ?? 0;
+
+  const dutyMetrics = [
+    {
+      label: "进行中议题",
+      value: activeIssues,
+      unit: "个",
+      note: `${abnormalBuildings.length} 栋需要人关注`,
+      testId: "dashboard-metric-active",
+      tone: "text-white",
+    },
+    {
+      label: "静默预警",
+      value: silentIssues,
+      unit: "个",
+      note: "≥72 小时无新发言",
+      testId: "dashboard-metric-alerts",
+      tone: silentIssues > 0 ? "text-rose-400" : "text-white",
+    },
+    {
+      label: "待处理 Top3",
+      value: dutyItems.length,
+      unit: "项",
+      note: "按紧急度排序",
+      testId: "dashboard-metric-todo",
+      tone: dutyItems.length > 0 ? "text-orange-300" : "text-white",
+    },
+  ];
+
+  const reportMetrics = [
+    {
+      label: "本月共识率",
+      value: consensusRate,
+      unit: "",
+      note: `本月达成 ${monthConsensus} 项共识`,
+      testId: "dashboard-metric-consensus",
+      tone: "text-emerald-300",
+    },
+    {
+      label: "本月结案",
+      value: monthClosed,
+      unit: "项",
+      note: "已形成谈拢卡并确认",
+      testId: "dashboard-metric-closed",
+      tone: "text-white",
+    },
+    {
+      label: "本月发言",
+      value: monthMessages,
+      unit: "条",
+      note: `覆盖 ${buildings.filter((item) => item.status !== "idle").length} 栋楼议题`,
+      testId: "dashboard-metric-messages",
+      tone: "text-white",
+    },
+    {
+      label: "社区金句数",
+      value: data?.quote ? 1 : 0,
+      unit: "句",
+      note: "来自真实议事记录",
+      testId: "dashboard-metric-quote",
+      tone: "text-amber-200",
+    },
+  ];
+
+  const governanceSummary = `本期共推进 ${activeIssues} 个议题，已结案 ${monthClosed} 项、达成共识 ${monthConsensus} 项，共识率 ${consensusRate}；${abnormalBuildings.length > 0 ? `${abnormalBuildings.length} 栋楼仍有静默风险，已安排跟进` : "全部楼栋保持活跃"}。`;
+
+  const renderBuildingList = (list: BuildingEntry[]) => (
+    <div className="mt-2 space-y-1.5">
+      {list.map((entry) => {
+        const abnormal = entry.status === "risk" || entry.status === "warn";
+        const meta = STATUS_META[entry.status];
+        const open = openBuilding === entry.label;
+        return (
+          <div key={entry.label} data-testid="dashboard-building-group">
+            <button
+              type="button"
+              data-testid="dashboard-building"
+              data-building={entry.label}
+              data-status={entry.status}
+              aria-expanded={open}
+              onClick={() => setOpenBuilding((prev) => (prev === entry.label ? null : entry.label))}
+              className={`flex w-full min-w-0 items-center gap-2 rounded-xl border px-3 text-left transition ${
+                abnormal ? `py-2.5 ${meta.strong}` : `py-1.5 ${meta.weak} hover:text-white/70`
+              } ${open ? "border-white/25" : ""}`}
+            >
+              <span className={`w-14 shrink-0 font-mono font-bold ${abnormal ? "text-sm md:text-[15px]" : "text-xs"}`}>
+                {entry.label}
+              </span>
+              <span className={`w-14 shrink-0 rounded-full px-1.5 py-0.5 text-center text-[10px] font-bold ${meta.badge}`}>
+                {meta.label}
+              </span>
+              <span className={`w-[4.6rem] shrink-0 text-right font-mono text-[11px] ${abnormal ? "text-white/70" : "text-white/35"}`}>
+                {entry.hours_silent == null ? "—" : `静默 ${entry.hours_silent}h`}
+              </span>
+              <span className={`min-w-0 flex-1 truncate ${abnormal ? "text-xs text-white/90 md:text-[13px]" : "text-[11px]"}`}>
+                {entry.top_issue?.title ?? "暂无进行中议题"}
+              </span>
+              <span className="shrink-0 text-[10px] text-white/30">{open ? "收起" : "下钻"}</span>
+            </button>
+            {open && (
+              <div
+                data-testid="dashboard-building-detail"
+                className="mt-1 ml-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-[11px] leading-5"
+              >
+                <p className="text-white/60">
+                  <span className="text-white/35">主要议题：</span>
+                  {entry.top_issue?.title ?? "暂无进行中议题"}
+                </p>
+                <p className="mt-0.5 text-white/60">
+                  <span className="text-white/35">建议动作：</span>
+                  {suggestionForBuilding(entry)}
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {entry.top_issue?.id ? (
+                    <Link
+                      href={`/messages?c=${entry.top_issue.id}`}
+                      data-testid="dashboard-building-issue-link"
+                      className="rounded-full border border-white/15 px-2.5 py-1 text-[10px] text-white/75 hover:border-white/30 hover:text-white"
+                    >
+                      查看议题 →
+                    </Link>
+                  ) : (
+                    <Link
+                      href="/messages?c=community"
+                      className="rounded-full border border-white/15 px-2.5 py-1 text-[10px] text-white/75 hover:border-white/30 hover:text-white"
+                    >
+                      去社区大群 →
+                    </Link>
+                  )}
+                  <Link
+                    href="/console"
+                    className="rounded-full border border-white/15 px-2.5 py-1 text-[10px] text-white/75 hover:border-white/30 hover:text-white"
+                  >
+                    去主任台处理 →
+                  </Link>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const renderDutyCards = () => (
+    <>
+      {dutyNotice && (
+        <p className="mt-2 rounded-xl bg-white/[0.06] px-3 py-1.5 text-[11px] text-orange-200" data-testid="dashboard-duty-notice">
+          {dutyNotice}
+        </p>
+      )}
+      <div className="mt-2 space-y-2.5">
+        {dutyItems.map((item, index) => (
+          <article key={item.id} data-testid="dashboard-duty-item" className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5">
+            <div className="flex flex-wrap items-center gap-2 text-[10px]">
+              <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-white/70">#{index + 1}</span>
+              <span className="rounded-full bg-orange-400/15 px-2 py-0.5 text-orange-200/90">{item.agentLabel}</span>
+            </div>
+            <h3 className="mt-1.5 text-sm font-semibold leading-6 text-white md:text-[15px]">{item.title}</h3>
+            <p className="mt-1 text-xs leading-5 text-white/55">
+              <span className="text-white/35">原因：</span>
+              {item.reason}
+            </p>
+            <p className="mt-0.5 text-xs leading-5 text-white/55">
+              <span className="text-white/35">建议动作：</span>
+              {item.suggestion}
+            </p>
+            <button
+              type="button"
+              data-testid="dashboard-duty-action"
+              disabled={dutyBusyId === item.id}
+              onClick={() => void handleDuty(item)}
+              className="mt-2.5 inline-flex rounded-full bg-orange-500 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-orange-400 disabled:bg-white/20"
+            >
+              {dutyBusyId === item.id ? "处理中…" : "一键处理"}
+            </button>
+          </article>
+        ))}
+        {dutyItems.length === 0 && (
+          <p className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-3 text-xs text-white/40">
+            今天没有逾期、静默或红线待处理。
+          </p>
+        )}
+      </div>
+    </>
+  );
 
   return (
     <main
       data-testid="dashboard-root"
-      className="relative min-h-screen overflow-hidden bg-[#02070e] text-white"
+      data-mode={mode}
+      className="relative min-h-screen w-full overflow-x-hidden bg-[#0a0e13] pb-20 text-white"
       style={{ fontFamily: "var(--font-sans, system-ui)" }}
     >
-      <style>{`
-        @keyframes yj-breathe { 0%,100% { opacity: .35; transform: scale(.92); } 50% { opacity: 1; transform: scale(1.12); } }
-        @keyframes yj-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
-        @keyframes yj-marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
-        @keyframes yj-sweep { 0% { transform: translateY(-40%); opacity: 0; } 30% { opacity: .7; } 100% { transform: translateY(340%); opacity: 0; } }
-        .yj-grid-bg {
-          background-image: linear-gradient(rgba(34,211,238,.045) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(34,211,238,.045) 1px, transparent 1px);
-          background-size: 46px 46px;
-          mask-image: radial-gradient(ellipse at 50% 40%, black 10%, transparent 82%);
-        }
-        .yj-num { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
-        .yj-label { font-size: 11px; letter-spacing: .3em; color: rgba(207,250,254,.5); }
-        .yj-panel { border: 1px solid rgba(34,211,238,.12); background: rgba(4,18,29,.62); backdrop-filter: blur(4px); }
-        .yj-scroll { scrollbar-width: none; }
-        .yj-scroll::-webkit-scrollbar { display: none; }
-      `}</style>
-
-      <div className="pointer-events-none absolute inset-0 yj-grid-bg" aria-hidden />
-      <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-cyan-400/10 to-transparent"
-        style={{ animation: "yj-sweep 9s linear infinite" }}
-        aria-hidden
-      />
-
-      <header className="relative z-20 flex items-center justify-between gap-4 px-5 py-2.5">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-400/10 text-cyan-300">
-            ◈
-          </span>
-          <div className="min-w-0">
-            <p className="text-[9px] tracking-[0.5em] text-cyan-400/50">YIJIAN · COMMUNITY COMMAND</p>
-            <h1 className="truncate text-lg font-semibold tracking-wide">
-              {data?.community_name ?? "议见"} · 社区治理作战沙盘
-            </h1>
-          </div>
+      <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 md:px-5">
+        <div className="min-w-0">
+          <p className="text-[9px] tracking-[0.32em] text-white/35">YIJIAN · INSIGHT SCREEN</p>
+          <h1 className="truncate text-lg font-semibold tracking-wide md:text-xl">
+            {data?.community_name ?? "议见"} · {mode === "duty" ? "值班模式" : "汇报模式"}
+          </h1>
         </div>
-        <div className="flex shrink-0 items-center gap-5">
-          <span className="flex items-center gap-2 text-[10px] tracking-widest text-cyan-300/75">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animation: "yj-breathe 1.8s infinite" }} />
-            LIVE
-          </span>
-          <div className="text-right">
-            <p className="font-mono text-xl leading-5 tracking-[0.18em] text-cyan-200">
-              {clock.toLocaleTimeString("zh-CN", { hour12: false })}
-            </p>
-            <p className="text-[9px] text-cyan-100/35">
-              {clock.toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}
-            </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-full border border-white/10 bg-white/[0.04] p-0.5" role="tablist" aria-label="大屏模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "duty"}
+              data-testid="dashboard-mode-duty"
+              onClick={() => setMode("duty")}
+              className={`rounded-full px-3 py-1 text-[11px] transition ${
+                mode === "duty" ? "bg-white text-stone-900" : "text-white/55 hover:text-white"
+              }`}
+            >
+              值班模式
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "report"}
+              data-testid="dashboard-mode-report"
+              onClick={() => setMode("report")}
+              className={`rounded-full px-3 py-1 text-[11px] transition ${
+                mode === "report" ? "bg-white text-stone-900" : "text-white/55 hover:text-white"
+              }`}
+            >
+              汇报模式
+            </button>
           </div>
-          <a
-            href="/console/admin"
-            className="rounded-md border border-cyan-400/25 px-3 py-1.5 text-[10px] tracking-wider text-cyan-200/70 transition hover:border-cyan-300 hover:text-cyan-100"
+          <Link
+            href="/console"
+            data-testid="dashboard-exit"
+            className="rounded-full border border-white/15 px-3 py-1.5 text-xs text-white/70 transition hover:border-white/30 hover:text-white"
           >
-            退出沙盘
-          </a>
+            ← 返回主任台
+          </Link>
         </div>
       </header>
 
-      {error && <p className="relative z-20 px-8 py-2 text-sm text-rose-300">{error}</p>}
+      {error && <p className="px-4 pb-2 text-sm text-rose-300 md:px-5">{error}</p>}
 
-      <div className="relative z-10 grid gap-3 px-4 pb-12 xl:h-[calc(100vh-92px)] xl:grid-cols-[300px_minmax(0,1fr)_360px] xl:overflow-hidden">
-        {/* 左：最新议事动态 */}
-        <section className="yj-panel flex min-h-0 min-w-0 flex-col rounded-xl p-3">
-          <div className="flex items-center justify-between">
-            <h2 className="yj-label">最新议事动态</h2>
-            <span className="text-[9px] text-cyan-100/30">自动滚动</span>
-          </div>
-          <div ref={eventScrollRef} className="yj-scroll mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-            {latestEvents.map((event, rowIndex) => (
-              <article
-                key={event.id}
-                className="border-l-2 border-cyan-400/25 pl-2.5"
-                style={{ animation: `yj-rise .45s ease ${Math.min(rowIndex, 6) * 0.04}s both` }}
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="truncate text-[13px] font-medium text-cyan-50/90">{event.issue_title}</p>
-                  <span className="shrink-0 font-mono text-[9px] text-cyan-400/50">{formatTime(event.at)}</span>
-                </div>
-                <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-cyan-100/45">
-                  {event.body || "（无文字内容）"}
-                </p>
-                <p className="mt-0.5 font-mono text-[9px] tracking-widest text-orange-300/50">{event.building}</p>
-              </article>
-            ))}
-            {latestEvents.length === 0 && (
-              <p className="text-[11px] leading-5 text-cyan-100/30">暂无动态。安静，也是社区的一种状态。</p>
-            )}
-          </div>
+      {communityGate && (
+        <section
+          data-testid="dashboard-community-gate"
+          className="mx-3 mt-6 rounded-2xl border border-orange-300/30 bg-orange-500/10 px-4 py-4 text-xs leading-5 text-white/80 md:mx-5"
+        >
+          <p className="text-sm font-semibold text-white">先选择 / 申请加入小区</p>
+          <p className="mt-1">{communityGate}。通过审批后，这里会显示本小区自己的值班与汇报数据。</p>
+          <Link
+            href="/messages?c=community"
+            className="mt-3 inline-flex rounded-full bg-orange-500 px-3.5 py-1.5 text-[11px] font-medium text-white"
+          >
+            去选择 / 申请加入小区 →
+          </Link>
+        </section>
+      )}
 
-          <div className="mt-2 shrink-0 border-t border-cyan-400/10 pt-2">
-            <h2 className="text-[10px] tracking-[0.3em] text-orange-300/60">暖邻瞬间</h2>
-            <p key={warm?.id ?? "empty"} className="mt-1 min-h-[2.5rem] text-[11px] leading-5 text-cyan-100/55" style={{ animation: "yj-rise .5s ease" }}>
-              {warm ? (
-                <>
-                  <span className="text-orange-300/90">{warm.helper_name}</span> 帮{" "}
-                  <span className="text-cyan-200/90">{warm.author_name}</span> 完成了“{warm.title}”
-                  <span className="mt-0.5 block font-mono text-[9px] text-cyan-100/25">{formatTime(warm.at)}</span>
-                </>
-              ) : (
-                "还没有记录。等第一次搭把手，这里就会亮起来。"
-              )}
-            </p>
+      {data?.empty && (
+        <section
+          data-testid="dashboard-empty"
+          className="mx-3 mb-3 rounded-2xl border border-white/15 bg-white/[0.05] px-4 py-3 text-xs leading-5 text-white/75 md:mx-5"
+        >
+          <p className="font-medium text-white">本小区还没有数据</p>
+          <p className="mt-1">先建立社区信息 / 发起第一个议题，值班与汇报大屏会自动生成本小区自己的内容，不会显示别的小区数据。</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Link
+              href="/console/admin?tab=community"
+              className="rounded-full bg-white px-3 py-1 text-[11px] font-medium text-stone-900"
+            >
+              建立社区信息
+            </Link>
+            <Link
+              href="/messages?c=community"
+              className="rounded-full border border-white/25 px-3 py-1 text-[11px] text-white/80"
+            >
+              去大群发起第一个议题
+            </Link>
           </div>
         </section>
+      )}
 
-        {/* 中：超大指标 + 楼栋态势图 */}
-        <section className="flex min-h-0 min-w-0 flex-col gap-3">
-          <div className="grid shrink-0 grid-cols-2 gap-2 xl:grid-cols-4">
-            <MetricCard
-              label="进行中议题"
-              value={data?.stats.active_issues ?? 0}
-              unit="个"
-              note={`今日新增发言 ${data?.stats.today_messages ?? 0} 条`}
-              tone="text-cyan-300"
-              testId="dashboard-metric-active"
-            />
-            <MetricCard
-              label="本月发言"
-              value={data?.stats.month_messages ?? 0}
-              unit="条"
-              note={`本月结案 ${data?.stats.month_closed ?? 0} 件`}
-              tone="text-cyan-100"
-              testId="dashboard-metric-messages"
-            />
-            <MetricCard
-              label="静默预警"
-              value={dangerCount}
-              unit="件"
-              note={warnCount > 0 ? `另有 ${warnCount} 件转冷待推` : "暂无转冷议题"}
-              tone="text-rose-400"
-              testId="dashboard-metric-alerts"
-            />
-            <MetricCard
-              label="本月共识率"
-              value={rate}
-              unit="%"
-              note={`有共识 ${data?.stats.month_consensus ?? 0} 件`}
-              tone="text-orange-300"
-              testId="dashboard-gauge"
-            />
-          </div>
-
-          <div className="yj-panel flex min-h-0 flex-1 flex-col rounded-xl p-3">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="yj-label">楼栋态势图 · 一屏观全域</h2>
-              <div className="flex items-center gap-3 font-mono text-[9px] text-cyan-100/40">
-                <span className="flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-emerald-400" />活跃</span>
-                <span className="flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-orange-400" />转冷</span>
-                <span className="flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-rose-500" />静默预警</span>
-              </div>
-            </div>
-            <div className="mt-2 grid min-h-0 flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
-              {(data?.buildings ?? []).map((entry) => (
-                <BuildingTile
-                  key={entry.label}
-                  entry={entry}
-                  focused={focusBuilding === entry.label}
-                  onFocus={() => setFocusBuilding(entry.label)}
-                />
-              ))}
-              {!data && (
-                <p className="col-span-full self-center text-center text-[11px] text-cyan-100/30">正在加载楼栋态势…</p>
-              )}
-            </div>
-            <div className="mt-2 flex shrink-0 items-center gap-3 rounded-lg border border-cyan-400/10 bg-[#04121d]/60 px-3 py-2">
-              <span className="shrink-0 rounded-full border border-orange-400/30 bg-orange-400/10 px-2 py-0.5 font-mono text-[9px] tracking-widest text-orange-300">
-                {focus ? focus.label : "焦点"}
-              </span>
-              <p className="min-w-0 flex-1 truncate text-sm font-medium text-white/90">
-                {focus?.top_issue?.title ?? "点击任意楼栋，查看这栋楼最需要被看见的议题"}
-              </p>
-              {focus?.top_issue && (
-                <span className="shrink-0 font-mono text-[10px] text-cyan-100/45">
-                  {STAGE_LABEL[focus.top_issue.stage] ?? focus.top_issue.stage} · 静默 {focus.top_issue.hours_silent}h
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="grid shrink-0 grid-cols-3 gap-2">
-            {(data?.hot_issues ?? []).slice(0, 3).map((issue) => (
-              <div key={issue.id} className="rounded-lg border border-cyan-400/10 bg-[#04121d]/55 px-2.5 py-1.5">
-                <p className="truncate text-[11px] font-medium text-cyan-50/85">{issue.title}</p>
-                <p className="mt-0.5 font-mono text-[9px] text-cyan-100/35">
-                  {issue.building} · {STAGE_LABEL[issue.stage] ?? issue.stage} · 热度 {issue.heat}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* 右：预警 + 英雄榜 + 值班播报 */}
-        <section className="flex min-h-0 min-w-0 flex-col gap-3">
-          <div className="yj-panel flex min-h-0 flex-[1.35] flex-col rounded-xl border-rose-500/20 p-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[10px] tracking-[0.3em] text-rose-300/80">静默 / 风险预警</h2>
-              <span className="font-mono text-[9px] text-rose-200/40">
-                {dangerCount} 急 · {warnCount} 缓
-              </span>
-            </div>
-            <div ref={alertScrollRef} className="yj-scroll mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-              {alerts.map((alert) => (
-                <article
-                  key={`${alert.id}-${alert.level}`}
-                  data-testid="dashboard-alert"
-                  className={`rounded-lg border px-2.5 py-2 ${
-                    alert.level === "danger"
-                      ? "border-rose-500/35 bg-rose-500/[0.08]"
-                      : "border-orange-400/25 bg-orange-400/[0.06]"
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${alert.level === "danger" ? "bg-rose-500" : "bg-orange-400"}`}
-                      style={{ animation: "yj-breathe 2.2s ease-in-out infinite" }}
-                    />
-                    <p className="truncate text-[12px] font-medium text-white/90">{alert.title}</p>
-                    <span className="ml-auto shrink-0 font-mono text-[10px] text-rose-200/60">{alert.hours_silent}h</span>
-                  </div>
-                  <p className="mt-1 text-[11px] leading-4 text-cyan-100/55">{alert.text}</p>
-                </article>
-              ))}
-              {alerts.length === 0 && (
-                <p className="text-[11px] leading-5 text-cyan-100/30">
-                  暂时没有需要催办的议题。所有议题都在近期有人接话。
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="shrink-0 rounded-xl border border-orange-400/15 bg-[#120a06]/60 p-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-[10px] tracking-[0.3em] text-orange-300/60">社区英雄榜</h2>
-              <span className="text-[9px] text-orange-200/30">本月</span>
-            </div>
-            {hero ? (
-              <div key={hero.id} className="mt-2" style={{ animation: "yj-rise .5s ease" }}>
-                <div className="flex items-center gap-3">
-                  <span
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg font-semibold text-white ring-1 ring-orange-300/40"
-                    style={{ background: heroTint(hero.avatar_seed) }}
-                  >
-                    {hero.name.slice(0, 1)}
+      {mode === "duty" ? (
+        <div data-testid="dashboard-duty-board">
+          {/* 值班模式：只保留 3 个“哪里需要人”的指标 */}
+          <section data-testid="dashboard-metrics" className="grid grid-cols-3 gap-2 px-3 md:gap-3 md:px-5">
+            {dutyMetrics.map((metric) => (
+              <div key={metric.testId} className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-3 md:px-4">
+                <p className="truncate text-[10px] tracking-[0.12em] text-white/45 md:text-xs">{metric.label}</p>
+                <p className={`yj-num mt-1 flex items-baseline gap-1 font-black leading-none ${metric.tone}`}>
+                  <span data-testid={metric.testId} className="text-3xl md:text-5xl xl:text-6xl">
+                    {metric.value}
                   </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-base font-semibold text-white">{hero.name}</p>
-                    <p className="text-[10px] tracking-widest text-orange-300/70">{hero.role_label}</p>
-                  </div>
-                  <div className="ml-auto text-right">
-                    <p className="yj-num text-2xl font-bold text-orange-300">{hero.stat_value}</p>
-                    <p className="text-[9px] text-orange-200/35">{hero.stat_label}</p>
-                  </div>
-                </div>
-                <p className="mt-1.5 line-clamp-2 border-l border-orange-400/25 pl-2.5 text-[11px] leading-5 text-orange-50/60">
-                  {hero.deed}
+                  {metric.unit && <span className="text-[10px] font-medium text-white/40 md:text-sm">{metric.unit}</span>}
                 </p>
+                <p className="mt-1 truncate text-[10px] text-white/35 md:text-[11px]">{metric.note}</p>
               </div>
-            ) : (
-              <p className="mt-3 text-[11px] leading-5 text-orange-100/30">
-                这个月还没有人上榜。等第一句话被说出来，英雄榜就会亮。
-              </p>
-            )}
+            ))}
+          </section>
+
+          <div className="mt-4 grid gap-4 px-3 md:px-5 lg:grid-cols-2 lg:items-start">
+            <section data-testid="dashboard-duty" className="min-w-0">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="text-sm font-semibold text-white">Top 3 待处理</h2>
+                <span className="text-[10px] text-white/35">哪里需要人 · 一键处理</span>
+              </div>
+              {renderDutyCards()}
+            </section>
+
+            <section data-testid="dashboard-buildings" className="min-w-0">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-sm font-semibold text-white">楼栋异常列表</h2>
+                <span className="text-[10px] text-white/35">
+                  {abnormalBuildings.length > 0 ? `${abnormalBuildings.length} 栋异常` : "当前无异常楼栋"}
+                </span>
+              </div>
+              {abnormalBuildings.length > 0 ? (
+                renderBuildingList(abnormalBuildings)
+              ) : (
+                <p className="mt-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-3 text-xs text-white/40">
+                  没有静默或转冷楼栋，值班员可以休息一下。
+                </p>
+              )}
+              {normalCount > 0 && (
+                <p className="mt-2 text-[10px] text-white/25">其余 {normalCount} 栋状态正常，值班模式不占屏；切到汇报模式可看全量楼栋。</p>
+              )}
+            </section>
+          </div>
+        </div>
+      ) : (
+        <div data-testid="dashboard-report-board">
+          {/* 汇报模式：给街道办/领导看的「本期治理成效」一句话 */}
+          <section
+            data-testid="dashboard-governance-summary"
+            className="mx-3 rounded-2xl border border-emerald-300/20 bg-emerald-400/[0.06] p-4 md:mx-5"
+          >
+            <div className="flex items-start gap-3">
+              <XiaoyiFace size={36} state="speaking" className="mt-0.5 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] tracking-[0.2em] text-emerald-200/70">本期治理成效 · 一句话总结</p>
+                <p data-testid="dashboard-governance-sentence" className="mt-1 text-base font-semibold leading-6 text-white md:text-lg">
+                  {governanceSummary}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-white/45">{insight.summary}</p>
+              </div>
+            </div>
+          </section>
+
+          <section data-testid="dashboard-metrics" className="mt-3 grid grid-cols-2 gap-2 px-3 md:gap-3 md:px-5 lg:grid-cols-4">
+            {reportMetrics.map((metric) => (
+              <div key={metric.testId} className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-3 md:px-4">
+                <p className="truncate text-[10px] tracking-[0.12em] text-white/45 md:text-xs">{metric.label}</p>
+                <p className={`yj-num mt-1 flex items-baseline gap-1 font-black leading-none ${metric.tone}`}>
+                  <span data-testid={metric.testId} className="text-3xl md:text-5xl">
+                    {metric.value}
+                  </span>
+                  {metric.unit && <span className="text-[10px] font-medium text-white/40 md:text-sm">{metric.unit}</span>}
+                </p>
+                <p className="mt-1 truncate text-[10px] text-white/35 md:text-[11px]">{metric.note}</p>
+              </div>
+            ))}
+          </section>
+
+          <div className="mt-4 grid gap-4 px-3 md:px-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-start">
+            <section data-testid="dashboard-report-panel" className="min-w-0 space-y-4">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+                <h2 className="text-sm font-semibold text-white">社区英雄榜</h2>
+                <div className="mt-2 space-y-1.5 text-[11px] leading-5">
+                  {(data?.heroes ?? []).slice(0, 5).map((hero) => (
+                    <p key={hero.id} className="text-white/65">
+                      <span className="font-medium text-white/90">{hero.name}</span>
+                      {hero.role_label ? ` · ${hero.role_label}` : ""}
+                      {hero.stat_value != null ? ` · ${hero.stat_value}${hero.stat_label ?? ""}` : ""}
+                    </p>
+                  ))}
+                  {(data?.heroes ?? []).length === 0 && <p className="text-white/30">暂无上榜居民。</p>}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+                <h2 className="text-sm font-semibold text-white">暖邻瞬间</h2>
+                <div className="mt-2 space-y-1.5 text-[11px] leading-5">
+                  {(data?.warm_moments ?? []).slice(0, 5).map((moment) => (
+                    <p key={moment.id} className="text-white/65">
+                      {moment.helper_name} 帮 {moment.author_name} 完成了“{moment.title}”
+                    </p>
+                  ))}
+                  {(data?.warm_moments ?? []).length === 0 && <p className="text-white/30">暂无暖邻瞬间。</p>}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-amber-200/20 bg-amber-200/[0.05] p-3.5">
+                <h2 className="text-[10px] tracking-wide text-amber-200/70">社区金句</h2>
+                <p className="mt-1 text-sm leading-6 text-white/80">{data?.quote ?? "议见，直到谈拢。"}</p>
+              </div>
+            </section>
+
+            <section data-testid="dashboard-report-milestones" className="min-w-0 space-y-4">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+                <h2 className="text-sm font-semibold text-white">月度大事记</h2>
+                <div className="mt-2 space-y-2.5">
+                  {latestEvents.slice(0, 5).map((event) => (
+                    <article key={event.id} data-testid="dashboard-event" className="border-l border-white/15 pl-2.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="truncate text-xs font-medium text-white/80">{event.issue_title}</p>
+                        <span className="shrink-0 font-mono text-[9px] text-white/30">{formatEventTime(event.at)}</span>
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-white/40">{event.body || "（无文字内容）"}</p>
+                    </article>
+                  ))}
+                  {latestEvents.length === 0 && <p className="text-[11px] text-white/30">本月暂无议事动态。</p>}
+                </div>
+              </div>
+
+              <div data-testid="dashboard-buildings" className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-white">全量楼栋态势</h2>
+                  <span className="text-[10px] text-white/35">{abnormalBuildings.length} 栋异常 / {normalCount} 栋正常</span>
+                </div>
+                {renderBuildingList(sortedBuildings)}
+              </div>
+            </section>
           </div>
 
-          {/* AI 值班播报员：右下角，语音 + 文字同步 */}
-          <div className="shrink-0 rounded-xl border border-orange-400/30 bg-[#160c07]/92 p-3 shadow-[0_0_40px_-18px_rgba(255,122,69,.8)]">
+          {/* 汇报模式专属播报小条 */}
+          <div
+            data-testid="dashboard-broadcast"
+            className="fixed bottom-3 right-3 z-30 w-[min(86vw,320px)] rounded-xl border border-white/10 bg-[#11161d]/95 px-3 py-2 shadow-xl"
+          >
             <div className="flex items-center gap-2">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-orange-500/20 text-[10px] text-orange-300">
-                ▶
+              <span className="text-[10px] tracking-[0.18em] text-orange-300/80">汇报口播稿</span>
+              <span className="ml-auto text-[9px] text-white/40" data-testid="dashboard-broadcast-source">
+                {sourceLabel(broadcastSource, broadcastProvider)}
+                {broadcastAi ? "" : " · 可能不够贴合"}
               </span>
-              <p className="text-[10px] tracking-[0.3em] text-orange-300/70">AI 值班播报</p>
-              <span className="ml-auto text-[9px] text-orange-200/30">{broadcastAi ? "AI 实时生成" : "规则底稿"}</span>
               {ttsSupported && (
                 <button
                   type="button"
@@ -670,37 +765,16 @@ export default function HolographicDashboardPage() {
                     }
                     speak(broadcast, "broadcast");
                   }}
-                  className="rounded-full border border-orange-400/40 px-2 py-0.5 text-[10px] text-orange-200 hover:bg-orange-400/15"
+                  className="rounded-full border border-white/15 px-2 py-0.5 text-[10px] text-white/70 hover:bg-white/10"
                 >
                   {speakingId === "broadcast" ? "⏹" : "🔊"}
                 </button>
               )}
             </div>
-            <p
-              data-testid="dashboard-broadcast"
-              className="mt-1.5 min-h-[3.5rem] text-[11px] leading-5 text-orange-50/85 line-clamp-4"
-            >
-              {typed}
-              <span className="ml-0.5 inline-block h-3 w-1 animate-pulse bg-orange-400 align-middle" />
-            </p>
+            <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-white/55">{broadcast || "正在整理汇报口播稿…"}</p>
           </div>
-        </section>
-      </div>
-
-      <footer className="fixed inset-x-0 bottom-0 z-20 overflow-hidden border-t border-cyan-400/10 bg-[#030b13]/92 py-1.5">
-        <div className="flex w-[200%]" style={{ animation: "yj-marquee 42s linear infinite" }}>
-          {[0, 1].map((copy) => (
-            <p key={copy} className="w-1/2 whitespace-nowrap px-8 text-[12px] tracking-wide text-cyan-100/50">
-              <span className="mr-2 text-orange-400">◆</span>
-              {data?.quote ?? "正在整理社区治理金句……"}
-              <span className="mx-8 text-cyan-400/15">|</span>
-              本月 {data?.stats.month_messages ?? 0} 条真实发言
-              <span className="mx-8 text-cyan-400/15">|</span>
-              议见，直到谈拢。
-            </p>
-          ))}
         </div>
-      </footer>
+      )}
     </main>
   );
 }

@@ -17,6 +17,8 @@ import {
 import { scanRedlines, redlineBanner, findingsSignature } from "@/lib/compliance-redline";
 import { getIssueBudgets } from "@/lib/server/resource-store";
 import { listProcurementQuotes, listProcurementRequests } from "@/lib/server/procurement-store";
+import { syncRedlinePrecedent } from "@/lib/server/precedent-store";
+import { runRedlineRelay } from "@/lib/server/redline-relay";
 
 interface MinorityOpinion {
   opinion?: string;
@@ -219,6 +221,23 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           urgency: "critical",
           findings: redline.findings,
         },
+      });
+      // 第六十一阶段：红线拦截成功本身沉淀为判例，提醒后来者别踩同一条线
+      await syncRedlinePrecedent(admin, {
+        issueId: id,
+        actorId: context.userId,
+        communityId: context.communityId,
+        issueTitle: (issue.title as string) ?? "未命名议题",
+        issueDescription: (issue.description as string | null) ?? null,
+        findings: redline.findings,
+      });
+      // 第七十二阶段协同接力：主任台行动卡 → 私下提醒责任人 → 议题群温和提示（全程审计）
+      await runRedlineRelay(admin, {
+        issueId: id,
+        communityId: context.communityId,
+        actorId: context.userId,
+        findings: redline.findings,
+        sourceSignature: signature,
       });
     }
     return NextResponse.json(

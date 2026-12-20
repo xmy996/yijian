@@ -1,9 +1,13 @@
 import { chatJsonDetailed } from "./llm.ts";
+import { providerFromOutcome, type AgentReplyProvider } from "./agent-source.ts";
 
 export interface CommunityMemory {
   title: string;
   poem: string;
   closing: string;
+  source?: "llm" | "rule_fallback";
+  provider?: AgentReplyProvider;
+  notice?: string | null;
 }
 
 export function fallbackCommunityMemory(input: {
@@ -36,11 +40,21 @@ export async function generateCommunityMemory(
     undefined,
     communityId
   );
-  if (!result.data) return fallback;
+  if (!result.data) {
+    return {
+      ...fallback,
+      source: "rule_fallback",
+      provider: "rule",
+      notice: result.notice ?? result.error ?? "生成模型暂不可用，已使用规则版大事记",
+    };
+  }
   const data = result.data;
   return {
     title: typeof data.title === "string" ? data.title.slice(0, 40) : fallback.title,
     poem: typeof data.poem === "string" ? data.poem.slice(0, 300) : fallback.poem,
     closing: typeof data.closing === "string" ? data.closing.slice(0, 120) : fallback.closing,
+    source: "llm",
+    provider: providerFromOutcome(result.source),
+    notice: null,
   };
 }

@@ -80,27 +80,37 @@ export function MobileTabBar() {
   if (!mounted || !shouldShowOn(pathname)) return null;
 
   const keyboardOpen = keyboardOffset > 0;
-  const inRoom = pathname.startsWith("/issue/");
-  // 议见厅（广场/议事厅）内不显示治理台悬浮入口，避免压住卡片按钮与发送键
-  const hideManagementFab = inRoom || pathname === "/issues";
+  // 第六十四阶段：底部导航只保留「消息」「我的」；议小伴是会话列表置顶私聊，不再单独占 Tab
+  // 聊天页内不显示治理台悬浮入口，避免压住发送键；管理角色可从「我的」进入主任台
+  const inRoom = pathname.startsWith("/issue/") || pathname === "/messages";
+  const hideManagementFab = inRoom || pathname === "/issues" || pathname === "/community";
   const tabs = [
-    { key: "home", href: "/", label: "首页", icon: HomeIcon, active: pathname === "/" },
     {
-      key: "room",
-      href: "/issues",
-      label: "议见厅",
+      key: "messages",
+      href: loggedIn ? "/messages" : "/login?redirectTo=%2Fmessages",
+      label: "消息",
       icon: RoomIcon,
-      active: pathname === "/issues" || inRoom,
+      active:
+        pathname === "/messages" ||
+        pathname === "/issues" ||
+        pathname === "/community" ||
+        pathname === "/me/companion" ||
+        pathname.startsWith("/issue/"),
     },
-    { key: "community", href: "/community", label: "社区", icon: CommunityIcon, active: pathname === "/community" },
-    { key: "me", href: loggedIn ? "/me" : "/login", label: "我的", icon: MeIcon, active: pathname === "/me" },
+    {
+      key: "me",
+      href: loggedIn ? "/me" : "/login",
+      label: "我的",
+      icon: MeIcon,
+      active: pathname === "/me" || (pathname.startsWith("/me/") && pathname !== "/me/companion"),
+    },
   ];
 
   return (
     <>
       {management && !hideManagementFab && (
         <Link
-          href="/console/admin"
+          href="/console"
           aria-label="进入治理台"
           data-testid="mobile-management-fab"
           className={`yj-tabbar-fab fixed bottom-[calc(var(--yj-tabbar-h)+env(safe-area-inset-bottom)+0.75rem)] right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-orange-600 text-white shadow-lg transition-all duration-300 hover:bg-orange-700 md:hidden ${
@@ -142,28 +152,10 @@ export function MobileTabBar() {
   );
 }
 
-function HomeIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <path d="M3 11.5 12 4l9 7.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M5 10.5V20h14v-9.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M10 20v-5h4v5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 function RoomIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
       <path d="M21 12a8 8 0 0 1-11.3 7.3L4 21l1.7-5.7A8 8 0 1 1 21 12Z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CommunityIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <path d="M3 20v-6l3-2.5V20M10 20v-9l3-2.5v11.5M17 20v-7l4-3v10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

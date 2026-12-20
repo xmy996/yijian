@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
-import { getUserCommunity } from "@/lib/server/community-store";
+import { loadAgentPromptContext } from "@/lib/server/agent-context";
 import { deriveCaseTags } from "@/lib/kb-tags";
 import { generateRoadmap } from "@/lib/icebreaker";
 
@@ -22,7 +22,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const admin = createAdminClient();
-  const communityId = await getUserCommunity(admin, context.userId);
+  const communityId = context.communityId;
   const { data: issueMeta } = await admin
     .from("issues")
     .select("title, template_type")
@@ -49,13 +49,23 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     source_ref: (row.source_ref as string) ?? "",
   }));
 
+  // 第七十阶段：冷启动建议注入当前社区 / 用户身份 / 议题 / 阶段，LLM 优先（按社区 BYOK 解析）
+  const promptContext = await loadAgentPromptContext(admin, {
+    userId: context.userId,
+    communityId,
+    issueId: id,
+    surfaceLabel: "冷启动建议（他山之石）",
+    profile: { display_name: context.displayName, role: context.role },
+  });
+
   const result = await generateRoadmap(
     {
       templateType,
       title,
       cases: cases.map((item) => ({ title: item.title, content: item.content })),
+      contextBlock: promptContext.promptBlock,
     },
-    context.communityId
+    communityId
   );
 
   await admin.from("audit_logs").insert({
@@ -63,12 +73,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     action: "icebreaker_roadmap_generated",
     target_type: "issue",
     target_id: id,
-    metadata: { source: result.source, case_count: cases.length, keyword },
+    metadata: {
+      source: result.source,
+      provider: result.provider,
+      case_count: cases.length,
+      keyword,
+      community_id: communityId,
+    },
   });
 
   return NextResponse.json({
     roadmap: result.roadmap,
     source: result.source,
+    provider: result.provider,
     fallback_reason: result.reason,
     cases: cases.map(({ id: entryId, title: caseTitle, source_ref }) => ({ id: entryId, title: caseTitle, source_ref })),
     query: typeof body.query === "string" ? body.query.slice(0, 100) : `${title} 折中方案 案例`,

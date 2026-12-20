@@ -8,6 +8,8 @@ import {
   normalizeJoinRole,
 } from "@/lib/server/join-governance";
 import { getIssueScope, getUserBuilding } from "@/lib/server/grid-store";
+import { getUserCommunity } from "@/lib/server/community-store";
+import { getCommunityMembership } from "@/lib/server/community-membership";
 import { scopeLabel } from "@/lib/grid";
 import { resolveDisplayName } from "@/lib/privacy";
 
@@ -44,6 +46,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const policy = await getJoinPolicy(admin, id);
   const isHost = context.isHost || context.role === "facilitator" || context.role === "admin";
+
+  // 第六十八阶段：加入社区大群后才允许被邀请进议题群（主持人例外）
+  if (!isHost) {
+    const communityId = await getUserCommunity(admin, context.userId);
+    const membership = await getCommunityMembership(admin, context.userId, communityId);
+    if (membership !== "joined") {
+      return NextResponse.json(
+        {
+          error: "COMMUNITY_JOIN_REQUIRED",
+          message: "请先加入社区大群，再加入或接受邀请进入议题群。",
+          membership,
+        },
+        { status: 403 }
+      );
+    }
+  }
 
   // 微观网格：楼栋级议题只允许对应楼栋的居民加入（主持人/发起人例外）
   const issueScope = await getIssueScope(admin, id);

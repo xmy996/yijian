@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getIssueCommunityMap, resolveIssueCommunity, setUserCommunity } from "@/lib/server/community-store";
+import { getIssueCommunityMap, getUserCommunity, resolveIssueCommunity, setUserCommunity } from "@/lib/server/community-store";
 import { isWeChatUA, normalizePhoneTail, wechatAccountEmail } from "@/lib/wechat";
+import { getCommunityMembership } from "@/lib/server/community-membership";
 import { resolveDisplayName } from "@/lib/privacy";
+
 
 /**
  * 微信环境极速体验（模拟，不接真实微信 SDK）：
@@ -80,26 +82,32 @@ export async function POST(request: Request) {
     const { data: issue } = await admin.from("issues").select("id").eq("id", body.issue_id).maybeSingle();
     if (issue) {
       issueId = issue.id;
-      // 一步直达：加入议题，并跟随议题所属社区，避免进厅后看不到本小区内容
-      const { data: joined, error: joinError } = await admin
-        .from("issue_members")
-        .upsert(
-          { issue_id: issue.id, user_id: userId, stakeholder_type: "resident" },
-          { onConflict: "issue_id,user_id", ignoreDuplicates: true }
-        )
-        .select("user_id");
-      if (!joinError && (joined?.length ?? 0) > 0) {
-        await admin.from("room_messages").insert({
-          issue_id: issue.id,
-          sender_id: userId,
-          message_type: "system",
-          body: `『${resolveDisplayName(nickname, userId)}』加入了议题。`,
-        });
-      }
+      // 一步直达：跟随议题所属社区；只有已通过该小区大群审批的用户才可直接进议题群
       const map = await getIssueCommunityMap(admin, [issue.id]);
-      await setUserCommunity(admin, userId, resolveIssueCommunity(issue.id, map));
+      const targetCommunity = resolveIssueCommunity(issue.id, map);
+      await setUserCommunity(admin, userId, targetCommunity);
+      const membership = await getCommunityMembership(admin, userId, targetCommunity);
+      if (membership === "joined") {
+        const { data: joined, error: joinError } = await admin
+          .from("issue_members")
+          .upsert(
+            { issue_id: issue.id, user_id: userId, stakeholder_type: "resident" },
+            { onConflict: "issue_id,user_id", ignoreDuplicates: true }
+          )
+          .select("user_id");
+        if (!joinError && (joined?.length ?? 0) > 0) {
+          await admin.from("room_messages").insert({
+            issue_id: issue.id,
+            sender_id: userId,
+            message_type: "system",
+            body: `『${resolveDisplayName(nickname, userId)}』加入了议题。`,
+          });
+        }
+      }
     }
   }
+
+  // 第六十九阶段：不再默认自动加入阳光花园；极速进入后需在消息工作区选择小区并申请加入
 
   await admin.from("audit_logs").insert({
     actor_id: userId,

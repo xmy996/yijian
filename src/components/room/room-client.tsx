@@ -21,6 +21,7 @@ import {
 import { avatarFromSeed, type AvatarConfig } from "@/lib/avatar";
 import { CompanionDrawer } from "@/components/room/companion-drawer";
 import { EmergencyPanel } from "@/components/room/emergency-panel";
+import { PrecedentHint } from "@/components/room/precedent-hint";
 import { ProcurementCard } from "@/components/room/procurement-card";
 import { RoomRightRail, type RoomAttachmentItem } from "@/components/room/room-right-rail";
 import { XiaoyiFace, XiaoyiMascot, type MascotMood, type MascotState } from "@/components/room/xiaoyi-mascot";
@@ -29,6 +30,7 @@ import { heatFromBodies } from "@/lib/sentiment";
 import { useCompanionName } from "@/lib/companion-name";
 import { PositionCompanionWizard } from "@/components/room/position-companion-wizard";
 import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
+import { firstSentenceTemplates } from "@/lib/cold-start";
 
 /** 未读消息超过该阈值时，议见厅顶部出现「小议帮你划重点」胶囊 */
 const SUMMARY_THRESHOLD = 20;
@@ -132,6 +134,8 @@ import { AiDisclaimer, KbSourceNote, RealtimeBanner } from "@/components/room/tr
 import { useDraftAutosave, clearDraft } from "@/lib/use-draft-autosave";
 import { useKeyboardOffset } from "@/lib/use-keyboard-offset";
 import { useSpeech } from "@/lib/use-speech";
+import { isAssistantDirected } from "@/lib/intent-router";
+import type { ActionCard } from "@/lib/agent-router";
 import { SpeakButton } from "@/components/room/speak-button";
 import {
   buildOptimisticMessage,
@@ -221,7 +225,16 @@ function senderLabel(message: RoomMessage, userId: string | null) {
   return typeof name === "string" ? name : "议题成员";
 }
 
-export function RoomClient({ issueId }: { issueId: string }) {
+export function RoomClient({
+  issueId,
+  embedded = false,
+  onAskCompanion,
+}: {
+  issueId: string;
+  embedded?: boolean;
+  /** 嵌入议题群时点「问小议」：切换到议小伴并把上下文设为当前议题 */
+  onAskCompanion?: () => void;
+}) {
   const supabase = useMemo(() => createClient(), []);
   const [userId, setUserId] = useState<string | null>(null);
   const { name: companionName } = useCompanionName(userId);
@@ -246,6 +259,16 @@ export function RoomClient({ issueId }: { issueId: string }) {
   const [asSystem, setAsSystem] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [masterReply, setMasterReply] = useState<{
+    intentLabel: string;
+    text: string;
+    sourceLabel: string;
+    communityName?: string | null;
+    contextLabel?: string;
+    cards: ActionCard[];
+    error?: boolean;
+  } | null>(null);
+  const [masterBusy, setMasterBusy] = useState(false);
   // 第五十八阶段：拍照即报事——一键把识别结果转成正式议题
   const [photoCreateBusy, setPhotoCreateBusy] = useState<string | null>(null);
   const [photoCreated, setPhotoCreated] = useState<Record<string, string>>({});
@@ -336,7 +359,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
   // 第四十四阶段：桌面三栏 Workbench——左右栏可拖拽调宽，宽度记在本地
-  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [leftCollapsed, setLeftCollapsed] = useState(embedded);
   const [leftWidth, setLeftWidth] = useState(240);
   const [rightWidth, setRightWidth] = useState(320);
   const [isDesktop, setIsDesktop] = useState(false);
@@ -569,7 +592,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
       if (!response.ok) throw new Error(payload.error ?? "总结生成失败");
       if (payload.ai_unavailable) {
         // 平台/社区 AI 不可用：优雅提示，不白屏；仍展示不编造的兜底统计
-        setNotice(payload.ai_message ?? "当前社区未配置有效的 AI 模型，请主持人前往治理台配置自带的 API Key。");
+        setNotice(payload.ai_message ?? "平台默认模型不可用，建议社区管理员在系统设置配置 BYOK。");
         if (payload.summary) setSummaryText(payload.summary);
         setMascotState("idle");
       } else if (payload.summary) {
@@ -1812,6 +1835,96 @@ export function RoomClient({ issueId }: { issueId: string }) {
     setPlusOpen(false);
   }
 
+  async function routeMasterInRoom(message: string) {
+    if (masterBusy) return;
+    setMasterBusy(true);
+    setMasterReply(null);
+    try {
+      const response = await fetch("/api/agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message,
+          side: "resident",
+          scene: "companion",
+          context: { kind: "issue", id: issueId, label: issue?.title ?? "当前议题" },
+        }),
+      });
+      const payload = (await response.json()) as {
+        reply?: { text?: string; cards?: ActionCard[] };
+        routing?: {
+          intent_label?: string;
+          source_label?: string;
+          community_name?: string | null;
+          context?: string;
+        };
+        error?: string;
+        message?: string;
+      };
+      if (!response.ok || !payload.reply?.text) {
+        setMasterReply({
+          intentLabel: "小议未能处理",
+          text: payload.message ?? payload.error ?? "小议暂时没接住，请稍后再试。",
+          sourceLabel: payload.routing?.source_label ?? "规则拦截",
+          communityName: payload.routing?.community_name ?? null,
+          contextLabel: payload.routing?.context,
+          cards: [],
+          error: true,
+        });
+        return;
+      }
+      setMasterReply({
+        intentLabel: payload.routing?.intent_label ?? "小议路由",
+        text: payload.reply.text,
+        sourceLabel: payload.routing?.source_label ?? "模板",
+        communityName: payload.routing?.community_name ?? null,
+        contextLabel: payload.routing?.context,
+        cards: payload.reply.cards ?? [],
+      });
+    } catch {
+      setMasterReply({
+        intentLabel: "小议未能处理",
+        text: "小议暂时连不上，请稍后再试。",
+        sourceLabel: "网络异常",
+        cards: [],
+        error: true,
+      });
+    } finally {
+      setMasterBusy(false);
+    }
+  }
+
+  async function confirmMasterCard(card: ActionCard) {
+    if (card.primary?.href && !card.primary?.action) {
+      window.location.href = card.primary.href;
+      return;
+    }
+    try {
+      const response = await fetch("/api/agent/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: card.primary?.action ?? "acknowledge",
+          payload: {
+            ...(card.primary?.payload ?? {}),
+            card_id: card.id,
+            agent: card.agent,
+            kind: card.kind,
+          },
+        }),
+      });
+      if (response.ok) {
+        setMasterReply((prev) =>
+          prev
+            ? { ...prev, cards: [], text: `${prev.text}\n已确认。小议不会自动替你对外发送。` }
+            : prev
+        );
+      }
+    } catch {
+      // 忽略网络错误，卡片保留等用户重试
+    }
+  }
+
   async function sendMessage(event: FormEvent) {    event.preventDefault();
     setError(null);
     setNotice(null);
@@ -1838,6 +1951,14 @@ export function RoomClient({ issueId }: { issueId: string }) {
         data: { original: draft, phrase: buildSoftOpposition(draft) },
       });
       setNotice("小议给了一个更温和的说法；你可以选用，也可以直接发送原话。");
+      return;
+    }
+
+    // 第七十二阶段：议题群任意输入先由总管家小议做意图路由；跨社区直接拒绝，不当作普通群消息发送
+    if (!asSystem && isAssistantDirected(draft)) {
+      setText("");
+      clearDraft(issueId);
+      void routeMasterInRoom(draft);
       return;
     }
 
@@ -2681,9 +2802,13 @@ export function RoomClient({ issueId }: { issueId: string }) {
 
   return (
     <main
-      className={`yj-chat-canvas min-h-[100dvh] px-3 pb-10 pt-2 lg:flex lg:h-[calc(100dvh-var(--yj-nav-h,56px))] lg:flex-col lg:overflow-hidden lg:px-0 lg:pb-0 lg:pt-0 ${
-        projector ? "yj-projector mx-auto max-w-5xl lg:px-6" : ""
-      }`}
+      className={
+        embedded
+          ? "yj-chat-canvas flex h-full min-h-0 flex-col overflow-hidden"
+          : `yj-chat-canvas min-h-[100dvh] px-3 pb-10 pt-2 lg:flex lg:h-[calc(100dvh-var(--yj-nav-h,56px))] lg:flex-col lg:overflow-hidden lg:px-0 lg:pb-0 lg:pt-0 ${
+              projector ? "yj-projector mx-auto max-w-5xl lg:px-6" : ""
+            }`
+      }
       style={
         {
           "--yj-left-w": `${leftWidth}px`,
@@ -2705,6 +2830,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
         </button>
       )}
       <EmergencyPanel issueId={issueId} />
+      {!embedded && <PrecedentHint issueId={issueId} />}
       {summaryText && (
         <div className="mb-4 rounded-2xl border border-teal-100 bg-teal-50/60 p-3 text-sm leading-relaxed text-stone-700">
           <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-teal-700">
@@ -2731,6 +2857,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
         </div>
       )}
 
+      {!embedded && (
       <header className="sticky top-0 z-20 -mx-3 flex items-center gap-2 border-b border-gray-100 bg-white/90 px-3 py-2 backdrop-blur lg:static lg:mx-0 lg:shrink-0 lg:border-b lg:border-gray-100 lg:bg-white/90 lg:px-6 lg:py-2.5">
         {!projector && (
           <button
@@ -2857,8 +2984,16 @@ export function RoomClient({ issueId }: { issueId: string }) {
           </button>
         )}
       </header>
+      )}
 
-      <div className="mt-2 lg:mt-0 lg:flex lg:min-h-0 lg:flex-1 lg:overflow-hidden">
+      <div
+        className={
+          embedded
+            ? "flex min-h-0 flex-1 overflow-hidden"
+            : "mt-2 lg:mt-0 lg:flex lg:min-h-0 lg:flex-1 lg:overflow-hidden"
+        }
+      >
+        {!embedded && (
         <aside
           data-testid="room-left-rail"
           style={leftOpen && keyboardOffset > 0 ? { bottom: keyboardOffset } : undefined}
@@ -3471,8 +3606,9 @@ export function RoomClient({ issueId }: { issueId: string }) {
       )}
 
         </aside>
+        )}
 
-        {leftOpen && (
+        {!embedded && leftOpen && (
           <button
             type="button"
             aria-label="关闭议题面板"
@@ -3481,7 +3617,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
           />
         )}
 
-        {!projector && !leftCollapsed && (
+        {!embedded && !projector && !leftCollapsed && (
           <button
             type="button"
             aria-label="拖拽调整左栏宽度"
@@ -3492,14 +3628,22 @@ export function RoomClient({ issueId }: { issueId: string }) {
         )}
 
         <div
-          className={`mx-auto w-full max-w-[800px] lg:min-w-0 lg:overflow-y-auto transition-[max-width,margin] duration-300 ${
-            focus ? "lg:mx-auto lg:max-w-[880px] lg:flex-none" : "lg:mx-0 lg:max-w-none lg:flex-1"
-          }`}
+          className={
+            embedded
+              ? "min-w-0 flex-1 overflow-y-auto"
+              : `mx-auto w-full max-w-[800px] lg:min-w-0 lg:overflow-y-auto transition-[max-width,margin] duration-300 ${
+                  focus ? "lg:mx-auto lg:max-w-[880px] lg:flex-none" : "lg:mx-0 lg:max-w-none lg:flex-1"
+                }`
+          }
         >
           <div
-            className={`lg:mx-auto lg:w-full lg:px-6 lg:pb-4 ${
-              focus ? "lg:max-w-[860px]" : projector ? "lg:max-w-4xl" : "lg:max-w-[800px]"
-            }`}
+            className={
+              embedded
+                ? "mx-auto w-full px-3 pb-4 lg:max-w-[800px] lg:px-6"
+                : `lg:mx-auto lg:w-full lg:px-6 lg:pb-4 ${
+                    focus ? "lg:max-w-[860px]" : projector ? "lg:max-w-4xl" : "lg:max-w-[800px]"
+                  }`
+            }
           >
           {bundleNotice && (
             <p className="rounded-2xl bg-gray-50 p-3 text-sm text-gray-500">
@@ -3519,7 +3663,8 @@ export function RoomClient({ issueId }: { issueId: string }) {
         </p>
       )}
 
-      {stage === "HYBRIDIZING" && bundles.length > 0 && (
+      {/* 第六十六阶段：方案支持度条移出聊天流，收进右栏“议题上下文”（embedded 模式下不渲染） */}
+      {!embedded && stage === "HYBRIDIZING" && bundles.length > 0 && (
         <section
           data-testid="bundle-dashboard"
           className="mt-4 rounded-2xl bg-white p-3 shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-gray-100"
@@ -3571,7 +3716,14 @@ export function RoomClient({ issueId }: { issueId: string }) {
       )}
 
       <section data-testid="message-stream" className="mt-5 space-y-3 pb-24">
-        {userId && (stage === "DRAFT" || stage === "FRAMING") && (
+        {userId && (stage === "DRAFT" || stage === "FRAMING") && embedded ? (
+          <div data-testid="companion-welcome" className="flex items-start gap-2">
+            <XiaoyiFace size={28} state="listening" />
+            <p className="rounded-2xl rounded-tl-md bg-teal-50/80 px-3 py-2 text-xs leading-5 text-stone-600">
+              别怕，有我在，咱们心平气和地聊。
+            </p>
+          </div>
+        ) : userId && (stage === "DRAFT" || stage === "FRAMING") ? (
           <section
             data-testid="companion-welcome"
             className="rounded-3xl border border-orange-100 bg-gradient-to-br from-orange-50/90 via-white to-teal-50/80 p-4 shadow-sm"
@@ -3599,9 +3751,16 @@ export function RoomClient({ issueId }: { issueId: string }) {
               </div>
             </div>
           </section>
-        )}
+        ) : null}
 
-        {userId && celebrating && (
+        {userId && celebrating && embedded ? (
+          <div data-testid="companion-closure" className="flex items-start gap-2">
+            <XiaoyiFace size={28} state="speaking" />
+            <p className="rounded-2xl rounded-tl-md bg-emerald-50 px-3 py-2 text-xs leading-5 text-emerald-900">
+              事情办完啦！你们的互相让步让小区更好了。
+            </p>
+          </div>
+        ) : userId && celebrating ? (
           <section
             data-testid="companion-closure"
             className="overflow-hidden rounded-3xl border border-emerald-100 bg-gradient-to-br from-emerald-50 via-white to-orange-50 p-4 shadow-sm"
@@ -3641,7 +3800,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
               </div>
             </div>
           </section>
-        )}
+        ) : null}
 
         {hasMoreHistory && (
           <div className="flex justify-center">
@@ -3661,7 +3820,32 @@ export function RoomClient({ issueId }: { issueId: string }) {
             为保证手机流畅，首屏只展示最近 100 条；更多内容请点上方“查看历史消息”。
           </p>
         )}
-        {messages.length === 0 && (
+        {messages.filter((message) => {
+          const payload = (message.payload ?? {}) as Record<string, unknown>;
+          if (payload.kind === "xiaoyi_card") return false;
+          if (message.message_type === "proposal_bundle") return false;
+          if (
+            message.message_type === "system" &&
+            (payload.host_ai === true ||
+              payload.kind === "divergence_map" ||
+              String(payload.author_name ?? "").startsWith("小议")) &&
+            ![
+              "photo_issue",
+              "redline_warning",
+              "procurement_compare",
+              "emergency_declared",
+              "emergency_archived",
+              "issue_restarted",
+              "issue_coordination",
+              "street_filing",
+              "stepdown",
+              "fidelity_nudge",
+            ].includes(String(payload.kind ?? ""))
+          ) {
+            return false;
+          }
+          return true;
+        }).length === 0 && (
           <div
             data-testid="empty-messages"
             className="rounded-2xl border border-dashed border-orange-200 bg-white/70 p-6 text-center"
@@ -3673,6 +3857,24 @@ export function RoomClient({ issueId }: { issueId: string }) {
             <p className="mt-1 text-xs text-black/40">
               点击下方输入框说说吧；不想写长文，也可以先用“快速表态”。
             </p>
+            {embedded && (
+              <div data-testid="cold-start-issue" className="mt-2.5">
+                <p className="text-[10px] text-stone-400">这个话题还没有历史数据，小议给你三句“第一句怎么开口”，点一下填进输入框，发不发由你决定：</p>
+                <div className="mt-1.5 flex flex-wrap justify-center gap-1.5">
+                  {firstSentenceTemplates({ title: issue?.title, templateType: issue?.template_type }).map((template, index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      data-testid="cold-start-issue-template"
+                      onClick={() => setText(template)}
+                      className="max-w-full truncate rounded-full border border-teal-200 bg-teal-50/60 px-2.5 py-1 text-[10px] text-teal-800 hover:bg-teal-50"
+                    >
+                      {template}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
         {messages.map((message) => {
@@ -3695,6 +3897,11 @@ export function RoomClient({ issueId }: { issueId: string }) {
               "procurement_compare",
               "emergency_declared",
               "emergency_archived",
+              "issue_restarted",
+              "issue_coordination",
+              "street_filing",
+              "stepdown",
+              "fidelity_nudge",
             ].includes(String(payload.kind ?? ""))
           ) {
             return null;
@@ -3706,8 +3913,15 @@ export function RoomClient({ issueId }: { issueId: string }) {
           const isHostMessage = payload.author_name === "小议" || payload.host_ai === true;
           const attachment = attachmentFromPayload(payload);
           const attachmentHref = attachment ? attachment.local_url ?? attachmentUrl(issueId, message.id) : "";
-          // 阶段推进的仪式感总结卡：支持/反对人数、最大分歧 TOP1、下一步
+          // 第六十六阶段：embedded 模式下阶段总结卡降为极简系统灰字，仪表盘收进右栏上下文
           if (payload.kind === "stage_summary") {
+            if (embedded) {
+              return (
+                <p key={message.id} data-testid="stage-summary" className="my-2 text-center text-[11px] leading-5 text-stone-400">
+                  {message.body}
+                </p>
+              );
+            }
             const support = Number(payload.support ?? 0);
             const oppose = Number(payload.oppose ?? 0);
             const abstain = Number(payload.abstain ?? 0);
@@ -3804,8 +4018,9 @@ export function RoomClient({ issueId }: { issueId: string }) {
               </article>
             );
           }
-          // 第六十阶段：阳光采买——需求说明书 / 报价对比卡
+          // 第六十阶段：阳光采买——需求说明书 / 报价对比卡（embedded 模式下收进右栏上下文，不占公屏）
           if (payload.kind === "procurement_request" || payload.kind === "procurement_compare") {
+            if (embedded) return null;
             return (
               <div key={message.id} className="mx-auto w-full max-w-md">
                 <ProcurementCard
@@ -3816,8 +4031,9 @@ export function RoomClient({ issueId }: { issueId: string }) {
             );
           }
 
-          // 第六十阶段：红线扫描红色警告（会议纪要导出被拦截时留痕）
+          // 第六十阶段：红线扫描红色警告（embedded 模式下收进右栏合规自查入口，不占公屏）
           if (payload.kind === "redline_warning") {
+            if (embedded) return null;
             const findings = Array.isArray(payload.findings)
               ? (payload.findings as Array<{ code?: string; title?: string; detail?: string }>)
               : [];
@@ -3919,6 +4135,8 @@ export function RoomClient({ issueId }: { issueId: string }) {
 
           // 跨代际翻译官：中立总结卡（公域），并列呈现双方担心，不裁对错
           if (payload.kind === "bridge_summary") {
+            // 第六十七阶段：嵌入议题群时中立总结收进右栏“议题上下文”，不占聊天流
+            if (embedded) return null;
             const summary = (payload.summary ?? {}) as Record<string, unknown>;
             const sideA = (summary.side_a ?? {}) as Record<string, unknown>;
             const sideB = (summary.side_b ?? {}) as Record<string, unknown>;
@@ -4314,6 +4532,25 @@ export function RoomClient({ issueId }: { issueId: string }) {
                     }
                   : null;
           if (!prompt) return null;
+          if (embedded) {
+            return (
+              <div key="stage-host-prompt" data-testid="stage-host-prompt" className="my-2 flex items-start gap-2">
+                <div className="mt-0.5 shrink-0" aria-hidden="true">
+                  <XiaoyiFace size={28} state="speaking" />
+                </div>
+                <div className="min-w-0 max-w-[82%] rounded-2xl rounded-tl-md bg-teal-50/80 px-3 py-2 text-xs leading-5 text-stone-700">
+                  <p>{prompt.text}</p>
+                  <button
+                    type="button"
+                    onClick={prompt.run}
+                    className="yj-press mt-1.5 rounded-full bg-teal-700 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-teal-800"
+                  >
+                    {prompt.action}
+                  </button>
+                </div>
+              </div>
+            );
+          }
           return (
             <article data-testid="stage-host-prompt" className="flex items-start gap-2.5">
               <div className="mt-0.5 shrink-0" aria-hidden="true">
@@ -4467,7 +4704,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
         </section>
       )}
 
-      {stageTasks.length > 0 && (
+      {!embedded && stageTasks.length > 0 && (
         <section
           data-testid="stage-task-card"
           className="mt-5 rounded-2xl border border-stone-100 bg-white/95 p-3 shadow-[0_1px_3px_rgba(15,23,42,0.05)]"
@@ -4529,7 +4766,11 @@ export function RoomClient({ issueId }: { issueId: string }) {
       <form
         onSubmit={sendMessage}
         style={keyboardOffset > 0 ? { transform: `translateY(-${keyboardOffset}px)` } : undefined}
-        className="room-composer safe-bottom sticky z-30 mt-5 mb-16 rounded-2xl bg-white/95 p-3 shadow-[0_-6px_28px_-20px_rgba(0,0,0,0.35)] backdrop-blur max-md:bottom-[calc(var(--yj-tabbar-h)+env(safe-area-inset-bottom))] md:mb-0"
+        className={`room-composer safe-bottom sticky z-30 mt-5 rounded-2xl bg-white/95 p-3 shadow-[0_-6px_28px_-20px_rgba(0,0,0,0.35)] backdrop-blur ${
+          embedded
+            ? "bottom-0 mb-0 max-md:bottom-0"
+            : "mb-16 max-md:bottom-[calc(var(--yj-tabbar-h)+env(safe-area-inset-bottom))] md:mb-0"
+        }`}
       >
         <div className="relative flex items-center gap-2">
           <input
@@ -4561,7 +4802,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
             data-testid="composer-plus"
             onClick={() => setPlusOpen((value) => !value)}
             disabled={frozen || isMuted || (Boolean(userId) && (!membershipLoaded || !isMember))}
-            aria-label="更多：发送图片或文件"
+            aria-label="更多：发送图片、文件或匿名表态"
             aria-expanded={plusOpen}
             className={`yj-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg leading-none transition disabled:opacity-40 ${
               plusOpen ? "bg-orange-100 text-orange-700" : "bg-gray-50 text-gray-500 hover:bg-gray-100"
@@ -4588,17 +4829,36 @@ export function RoomClient({ issueId }: { issueId: string }) {
               >
                 <span aria-hidden="true">📎</span> 发送文件
               </button>
+              <button
+                type="button"
+                data-testid="anonymous-stance-trigger"
+                disabled={frozen || isMuted}
+                onClick={() => {
+                  setPlusOpen(false);
+                  setAnonymousNotice(null);
+                  setAnonymousOpen(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-stone-700 hover:bg-gray-50 disabled:opacity-50"
+                title="不露脸、不打字，滑动选一个态度"
+              >
+                <span aria-hidden="true">🫥</span> 匿名表态
+              </button>
               <p className="px-3 pb-1 pt-0.5 text-[10px] leading-4 text-gray-400">
-                图片≤10MB，文件≤20MB，直接作为议事证据留档
+                图片≤10MB，文件≤20MB；匿名表态不显示头像与姓名
               </p>
             </div>
           )}
           <button
             type="button"
             data-testid="voice-ask-toggle"
+            data-xiaoyi-capsule="1"
             aria-pressed={voiceAskMode}
             title={voiceAskMode ? "当前按住说话会直接问议小伴" : "切换为按住说话直接问议小伴"}
             onClick={() => {
+              if (embedded && onAskCompanion) {
+                onAskCompanion();
+                return;
+              }
               setVoiceAskMode((value) => !value);
               setNotice(
                 voiceAskMode
@@ -4653,7 +4913,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
               projector ? "px-5 py-3 text-base" : "px-4 py-2 text-sm"
             }`}
           >
-            发送
+            {isAssistantDirected(text) && !asSystem ? "让小议接住" : "发送"}
           </button>
         </div>
         {isHost && professionalMode && (
@@ -4670,6 +4930,56 @@ export function RoomClient({ issueId }: { issueId: string }) {
         <p data-testid="room-error" className="mt-3 rounded-2xl bg-rose-50 p-3 text-sm text-rose-600">
           {error}
         </p>
+      )}
+      {(masterBusy || masterReply) && (
+        <section
+          data-testid="room-master-reply"
+          className={`mt-3 rounded-2xl border p-3 shadow-sm ${
+            masterReply?.error ? "border-amber-200 bg-amber-50/70" : "border-teal-100 bg-white"
+          }`}
+        >
+          <div className="flex items-center gap-2 text-[11px] text-stone-500">
+            <XiaoyiFace size={24} state={masterBusy ? "thinking" : "speaking"} />
+            <span className="rounded-full bg-teal-50 px-2 py-0.5 font-medium text-teal-800">
+              小议 · {masterReply?.intentLabel ?? "正在路由"}
+            </span>
+            {masterReply?.communityName && <span>· {masterReply.communityName}</span>}
+            {masterReply?.contextLabel && <span>· 上下文：{masterReply.contextLabel}</span>}
+            <span className="text-stone-400">· {masterReply?.sourceLabel ?? "模板"}</span>
+          </div>
+          <p className="mt-2 whitespace-pre-line break-words text-sm leading-6 text-stone-700">
+            {masterBusy ? "小议正在看你这句话该怎么接…" : masterReply?.text}
+          </p>
+          {masterReply && masterReply.cards.length > 0 && (
+            <div className="mt-2 space-y-2">
+              {masterReply.cards.map((card) => (
+                <div key={card.id} className="rounded-xl border border-orange-100 bg-orange-50/40 p-2.5">
+                  {card.title && <p className="text-xs font-semibold text-stone-800">{card.title}</p>}
+                  {card.detail && <p className="mt-0.5 text-[11px] leading-5 text-stone-600">{card.detail}</p>}
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {(card.requires_confirmation || card.primary?.action || card.primary?.href) && (
+                      <button
+                        type="button"
+                        data-testid="room-master-card-confirm"
+                        onClick={() => void confirmMasterCard(card)}
+                        className="rounded-full bg-teal-700 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-teal-800"
+                      >
+                        {card.confirm_label ?? card.primary?.label ?? "确认发送"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMasterReply((prev) => (prev ? { ...prev, cards: [] } : prev))}
+                      className="rounded-full border border-stone-200 bg-white px-3 py-1 text-[11px] text-stone-500"
+                    >
+                      关闭
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
       {notice && (
         <div
@@ -4689,7 +4999,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
         </div>
         </div>
 
-        {!projector && rightOpen && (
+        {!embedded && !projector && rightOpen && (
           <button
             type="button"
             aria-label="拖拽调整右栏宽度"
@@ -4699,7 +5009,7 @@ export function RoomClient({ issueId }: { issueId: string }) {
           />
         )}
 
-        {!projector && (
+        {!embedded && !projector && (
           <RoomRightRail
             open={rightOpen}
             keyboardOffset={keyboardOffset}
@@ -5149,24 +5459,11 @@ export function RoomClient({ issueId }: { issueId: string }) {
             setCompanionOpen(true);
           }}
           onOpenPanel={() => setRightOpen(true)}
-          edgeOffset={isDesktop ? (rightOpen ? rightWidth + 24 : 88) : 0}
+          edgeOffset={embedded ? 0 : isDesktop ? (rightOpen ? rightWidth + 24 : 88) : 0}
           mood={mascotMood}
         />
       )}
-      {/* 第五十九阶段：匿名表态——给不想长篇大论、也不想得罪邻居的人一个出口 */}
-      <button
-        type="button"
-        data-testid="anonymous-stance-trigger"
-        onClick={() => {
-          setAnonymousNotice(null);
-          setAnonymousOpen(true);
-        }}
-        disabled={frozen || isMuted}
-        className="fixed bottom-32 right-4 z-40 flex items-center gap-1.5 rounded-full border border-stone-300 bg-white/95 px-3 py-2 text-[11px] font-medium text-stone-600 shadow-lg backdrop-blur transition hover:border-stone-400 disabled:opacity-50"
-        title="不露脸、不打字，滑动选一个态度"
-      >
-        <span aria-hidden>🫥</span> 匿名表态
-      </button>
+      {/* 第六十五阶段：匿名表态已收进输入框“更多”菜单，不再与悬浮小议并排堆叠 */}
 
       {anonymousOpen && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 px-4 pb-6 sm:items-center sm:pb-0">
@@ -5239,25 +5536,27 @@ export function RoomClient({ issueId }: { issueId: string }) {
         </div>
       )}
 
-      <CompanionDrawer
-        issueId={issueId}
-        userId={userId}
-        open={companionOpen}
-        onClose={() => {
-          setCompanionOpen(false);
-          setCompanionQuote(null);
-        }}
-        onFill={fillFromCompanion}
-        quoted={companionQuote}
-        onAskKb={(query) => {
-          setCompanionOpen(false);
-          setKbQuery(query);
-          setKbOpen(true);
-        }}
-        allowSandbox
-        startMode={companionStartMode}
-        stage={issue?.current_stage ?? null}
-      />
+      {!embedded && (
+        <CompanionDrawer
+          issueId={issueId}
+          userId={userId}
+          open={companionOpen}
+          onClose={() => {
+            setCompanionOpen(false);
+            setCompanionQuote(null);
+          }}
+          onFill={fillFromCompanion}
+          quoted={companionQuote}
+          onAskKb={(query) => {
+            setCompanionOpen(false);
+            setKbQuery(query);
+            setKbOpen(true);
+          }}
+          allowSandbox
+          startMode={companionStartMode}
+          stage={issue?.current_stage ?? null}
+        />
+      )}
       <Confetti trigger={celebrating ? issueId : null} />
     </main>
   );

@@ -56,7 +56,7 @@ export async function generateNpcVoice(
     communityId
   );
   if (!result.data) {
-    return { voice: fallback, source: "rule_fallback", reason: result.error };
+    return { voice: fallback, source: "rule_fallback", reason: result.notice ?? result.error };
   }
   const data = result.data;
   const risks = Array.isArray(data.risks) ? data.risks.filter((item): item is string => typeof item === "string").slice(0, 3) : [];

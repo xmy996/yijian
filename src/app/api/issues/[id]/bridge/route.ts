@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
+import { loadAgentPromptContext } from "@/lib/server/agent-context";
 import { guardAiRequest } from "@/lib/server/ai-quota";
 import { chatJsonDetailed } from "@/lib/llm";
 import { buildRuleBridge, normalizeBridge, type BridgeInput } from "@/lib/generation-translator";
@@ -93,9 +94,19 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   }
 
   const fallback = buildRuleBridge(input);
+  // 第七十阶段：注入当前社区 / 用户身份 / 楼栋产权 / 议题 / 阶段
+  const promptContext = await loadAgentPromptContext(admin, {
+    userId: context.userId,
+    communityId: context.communityId,
+    issueId: id,
+    surfaceLabel: "议题群桥接助手",
+    profile: { display_name: context.displayName, role: context.role },
+  });
   const result = await chatJsonDetailed(
     SYSTEM,
     [
+      promptContext.promptBlock,
+      "",
       "最近的公开讨论（按时间顺序）：",
       ...input.messages.slice(-24).map((message) => `${message.author}：${message.body}`),
       "",

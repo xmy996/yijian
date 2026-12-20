@@ -21,6 +21,8 @@ import { getUserLocationAddress } from "@/lib/server/location-store";
 import { attachmentFromPayload } from "@/lib/attachments";
 import { declareEmergency } from "@/lib/server/emergency-store";
 import { emergencyNotice, emergencyReasonText } from "@/lib/emergency";
+import { postIssueLaunchCard } from "@/lib/server/community-issue-card";
+import { getCommunityMembership } from "@/lib/server/community-membership";
 
 export async function GET() {
   const supabase = await createClient();
@@ -175,6 +177,7 @@ export async function POST(request: Request) {
     case_template_id?: unknown;
     emergency?: unknown;
     emergency_reason?: unknown;
+    conflict_acknowledgement?: unknown;
   };
   try {
     body = await request.json();
@@ -237,6 +240,18 @@ export async function POST(request: Request) {
   const initialStage = emergency || template === "quick_poll" ? "POSITIONING" : "DRAFT";
 
   const admin = createAdminClient();
+  const communityId = await getUserCommunity(admin, user.id);
+  const membership = await getCommunityMembership(admin, user.id, communityId);
+  if (membership !== "joined") {
+    return NextResponse.json(
+      {
+        error: "COMMUNITY_JOIN_REQUIRED",
+        message: "请先选择小区并通过大群审批，再发起议题。",
+        membership,
+      },
+      { status: 403 }
+    );
+  }
   const { data: issue, error } = await admin
     .from("issues")
     .insert({
@@ -276,9 +291,28 @@ export async function POST(request: Request) {
     metadata: { template_type: template, initial_stage: initialStage, case_template_id: caseTemplate?.id ?? null },
   });
 
+  // 第六十一阶段：资源冲突确认留痕——用户点过“已知晓，仍要创建”后，把当时看到的冲突一并记录
+  const acknowledgement = body.conflict_acknowledgement as
+    | { conflicts?: unknown; pool_warning?: unknown }
+    | undefined;
+  if (acknowledgement && Array.isArray(acknowledgement.conflicts)) {
+    await admin.from("audit_logs").insert({
+      actor_id: user.id,
+      action: "issue_conflict_acknowledged",
+      target_type: "issue",
+      target_id: issue.id,
+      metadata: {
+        conflicts: acknowledgement.conflicts.slice(0, 10),
+        pool_warning:
+          typeof acknowledgement.pool_warning === "string" ? acknowledgement.pool_warning.slice(0, 500) : null,
+      },
+    });
+  }
+
   // 议题归属到发起人当前社区，保证多社区隔离
-  const communityId = await getUserCommunity(admin, user.id);
   await setIssueCommunity(admin, issue.id, user.id, communityId);
+  // 在社区大群生成“议题已发起”卡片，感兴趣成员自行点击加入（不自动拉全小区）
+  await postIssueLaunchCard(admin, { actorId: user.id, communityId, issue: { id: issue.id as string, title } });
 
   if (emergency) {
     const reason = emergencyReasonText(

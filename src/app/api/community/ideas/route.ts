@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { DEFAULT_COMMUNITY_ID } from "@/lib/community";
-import { getUserCommunity } from "@/lib/server/community-store";
+import { getUserCommunity, getUserCommunityAccess } from "@/lib/server/community-store";
 import { isManagementRole } from "@/lib/roles";
 import { IDEA_POSTED, IDEA_THRESHOLD, loadIdeas } from "@/lib/server/community-ideas";
 
@@ -12,6 +12,19 @@ export async function GET() {
     data: { user },
   } = await supabase.auth.getUser();
   const admin = createAdminClient();
+  if (user) {
+    const access = await getUserCommunityAccess(admin, user.id);
+    if (!access.communityId) {
+      return NextResponse.json({
+        ideas: [],
+        threshold: IDEA_THRESHOLD,
+        can_post: false,
+        can_manage: false,
+        user_id: user.id,
+        needs_community: true,
+      });
+    }
+  }
   const communityId = user ? await getUserCommunity(admin, user.id) : DEFAULT_COMMUNITY_ID;
   const { data: profile } = user
     ? await admin.from("profiles").select("role").eq("id", user.id).maybeSingle()
@@ -50,10 +63,17 @@ export async function POST(request: Request) {
   }
 
   const admin = createAdminClient();
-  const [{ data: profile }, communityId] = await Promise.all([
+  const [{ data: profile }, access] = await Promise.all([
     admin.from("profiles").select("role, display_name").eq("id", user.id).maybeSingle(),
-    getUserCommunity(admin, user.id),
+    getUserCommunityAccess(admin, user.id),
   ]);
+  if (!access.communityId) {
+    return NextResponse.json(
+      { error: "NEEDS_COMMUNITY", message: "请先选择 / 申请加入小区后再提金点子" },
+      { status: 403 }
+    );
+  }
+  const communityId = access.communityId;
 
   const { data, error } = await admin
     .from("audit_logs")

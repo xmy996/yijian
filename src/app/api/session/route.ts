@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadUserAvatar } from "@/lib/server/avatars";
 import { getUserLocationAddress } from "@/lib/server/location-store";
+import { getUserCommunityAccess } from "@/lib/server/community-store";
 import type { AvatarConfig } from "@/lib/avatar";
 
 /**
@@ -20,30 +21,34 @@ export async function GET() {
   if (!user) return NextResponse.json({ logged_in: false });
 
   const admin = createAdminClient();
-  const [profileResult, address, avatar] = await Promise.all([
+  const [profileResult, address, avatar, access] = await Promise.all([
     admin.from("profiles").select("display_name, role").eq("id", user.id).maybeSingle(),
     getUserLocationAddress(admin, user.id),
     loadUserAvatar(admin, user.id),
+    getUserCommunityAccess(admin, user.id),
   ]);
 
   const profile = profileResult.data;
   const displayName = profile?.display_name ?? user.email?.split("@")[0] ?? "居民";
   const role = (profile?.role as string | null) ?? "resident";
+  // 第七十一阶段：未选小区的新用户不显示阳光花园地址，统一显示“尚未选择小区”
+  const needsCommunity = access.needsCommunity;
 
   return NextResponse.json({
     logged_in: true,
+    needs_community: needsCommunity,
     user: {
       id: user.id,
       display_name: displayName,
       role,
       avatar: avatar as AvatarConfig,
-      community_id: address.community_id,
-      community_name: address.community_name,
-      building: address.building,
-      location_short: address.location_short,
-      location_full: address.location_full,
+      community_id: access.communityId,
+      community_name: needsCommunity ? "" : address.community_name,
+      building: needsCommunity ? "" : address.building,
+      location_short: needsCommunity ? "尚未选择小区" : address.location_short,
+      location_full: needsCommunity ? "尚未选择小区" : address.location_full,
       // 定位弹窗回显用：省 / 市 / 区 / 街道 / 社区 / 小区 / 楼栋
-      location: address.location,
+      location: needsCommunity ? null : address.location,
     },
   });
 }

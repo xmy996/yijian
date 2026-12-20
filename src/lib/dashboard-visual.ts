@@ -203,6 +203,29 @@ export function buildBroadcastFallback(input: BroadcastInput): string {
   return `${parts.join("，")}。`;
 }
 
+export interface DutyCardLike {
+  id: string;
+  title: string;
+  detail?: string;
+  basis?: string;
+  agent?: string;
+}
+
+/**
+ * 值班屏右侧“今日需主任处理的前 3 条”：
+ * 只挑逾期 / 静默 / 红线这三类，按传入顺序（已按紧急程度排序）取前 3 条。
+ */
+export function pickDutyCards<T extends DutyCardLike>(cards: T[], limit = 3): T[] {
+  const picked: T[] = [];
+  for (const card of cards) {
+    const haystack = `${card.title ?? ""} ${card.basis ?? ""} ${card.detail ?? ""}`;
+    if (!/(逾期|静默|安静|红线)/.test(haystack)) continue;
+    picked.push(card);
+    if (picked.length >= limit) break;
+  }
+  return picked;
+}
+
 /** 收敛模型输出：只保留一段 30—120 字的播报，不允许多段或 Markdown */
 export function normalizeBroadcast(raw: unknown, fallback: string): string {
   const value =

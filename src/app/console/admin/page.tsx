@@ -27,6 +27,7 @@ import { isManagementRole } from "@/lib/roles";
 import { SystemSettingsPanel } from "@/components/console/system-settings-panel";
 import { PointsMallPanel } from "@/components/console/points-mall-panel";
 import { GovernanceCommandCenter } from "@/components/console/governance-command-center";
+import { CoordinationPanel } from "@/components/console/coordination-panel";
 
 const STAGE_LABEL: Record<string, string> = {
   DRAFT: "草稿",
@@ -215,10 +216,24 @@ export default function AdminConsolePage() {
       })
       .catch(() => undefined);
 
-    // 支持从议见厅「AI 算力耗尽」卡片跳转过来
+    // 支持从议见厅「AI 算力耗尽」卡片跳转过来，也支持主任台「工具抽屉」按 Tab 深链
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get("tab") === "settings") setTab("settings");
+      const tabParam = params.get("tab");
+      const allowedTabs = [
+        "home",
+        "cockpit",
+        "issues",
+        "kb",
+        "community",
+        "settings",
+        "effectiveness",
+        "health",
+        "alerts",
+        "export",
+        "points",
+      ];
+      if (tabParam && allowedTabs.includes(tabParam)) setTab(tabParam as typeof tab);
       if (params.get("ai") === "exhausted") {
         setAiExhausted(true);
         setTab("settings");
@@ -908,19 +923,19 @@ export default function AdminConsolePage() {
         )}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <Link href="/" className="text-xs text-black/45 hover:text-black">
-              ← 返回首页
+            <Link href="/console" className="text-xs text-black/45 hover:text-black">
+              ← 返回主任台
             </Link>
             <h1 className="mt-2 text-xl font-semibold sm:text-2xl">议见治理台</h1>
             <p className="mt-1 text-xs text-black/50">议题池与知识库审核队列 · Supabase 云端真实数据</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href="/practices"
+              href="/console/precedents"
               data-testid="practices-entry"
               className="rounded-full border border-teal-300 bg-white px-3 py-1 text-xs text-teal-800 hover:border-teal-500"
             >
-              全国优秀协商案例
+              本小区判例库
             </Link>
             <button
               type="button"
@@ -1007,6 +1022,18 @@ export default function AdminConsolePage() {
             className="rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
           >
             📖 微年鉴
+          </a>
+          <a
+            href="/console/precedents"
+            className="rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
+          >
+            ⚖️ 判例库
+          </a>
+          <a
+            href="/console/street"
+            className="rounded-xl px-3 py-1.5 text-xs text-stone-500 hover:text-stone-800"
+          >
+            🏛️ 街道只读
           </a>
           <span className="ml-auto hidden text-[10px] text-stone-400 sm:block">
             其余功能已交给主任助手，直接说需求即可
@@ -1221,7 +1248,10 @@ export default function AdminConsolePage() {
         )}
 
         {tab === "home" && (
-          <GovernanceCommandCenter onNavigate={(next) => setTab(next as typeof tab)} />
+          <>
+            <GovernanceCommandCenter onNavigate={(next) => setTab(next as typeof tab)} />
+            <CoordinationPanel />
+          </>
         )}
 
         {tab === "cockpit" && (

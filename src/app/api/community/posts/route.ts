@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { DEFAULT_COMMUNITY_ID, communityName } from "@/lib/community";
-import { getUserCommunity } from "@/lib/server/community-store";
+import { getUserCommunity, getUserCommunityAccess } from "@/lib/server/community-store";
 import { isManagementRole } from "@/lib/roles";
 import { extensionForMime, resolveAttachmentKind } from "@/lib/attachments";
 import { matchNeighborsForWish } from "@/lib/server/micro-wish";
@@ -103,6 +103,12 @@ export async function GET(request: Request) {
   } = await supabase.auth.getUser();
   const admin = createAdminClient();
 
+  if (user) {
+    const access = await getUserCommunityAccess(admin, user.id);
+    if (!access.communityId) {
+      return NextResponse.json({ posts: [], needs_community: true });
+    }
+  }
   const communityId = user ? await getUserCommunity(admin, user.id) : DEFAULT_COMMUNITY_ID;
   const role = user
     ? ((await admin.from("profiles").select("role").eq("id", user.id).maybeSingle()).data?.role as string | null)

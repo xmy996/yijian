@@ -235,7 +235,11 @@ export async function buildStressTestWithLLm(
   );
 
   if (!result.data) {
-    return { result: fallback, source: "rule_fallback", fallback_reason: result.error ?? "生成模型不可用" };
+    return {
+      result: fallback,
+      source: "rule_fallback",
+      fallback_reason: result.notice ?? result.error ?? "生成模型不可用",
+    };
   }
   if (hasForbiddenStressKeys(result.data)) {
     return {

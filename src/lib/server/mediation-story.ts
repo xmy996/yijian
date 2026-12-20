@@ -285,7 +285,7 @@ export async function syncMediationStory(
       : buildFallbackMediationStory(
           facts,
           evidence,
-          outcome.error ?? "模型成文未通过事实与结构校验，已使用规则版非虚构手记"
+          outcome.notice ?? outcome.error ?? "模型成文未通过事实与结构校验，已使用规则版非虚构手记"
         );
 
     // 模型耗时后再次检查，避免并发结案产生两篇手记。

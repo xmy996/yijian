@@ -5,10 +5,19 @@ import { usePathname, useRouter } from "next/navigation";
 import { XiaoyiFace, XiaoyiMascotFigure } from "@/components/room/xiaoyi-mascot";
 import { useKeyboardOffset } from "@/lib/use-keyboard-offset";
 
-/** 议见厅内已有自己的悬浮小人，治理台、登录页与打印页不需要全局向导 */
+/**
+ * 第六十五阶段：同一视口只允许存在一个可交互的悬浮小议入口。
+ * - 议题页 /issue/* 与统一消息工作区 /messages 内已有自己的悬浮小议或输入框旁“小议”胶囊
+ * - 治理台、登录页与打印页不需要全局向导
+ */
 export function shouldShowGlobalGuide(pathname: string): boolean {
   if (!pathname) return false;
-  if (pathname.startsWith("/issue/") || pathname.startsWith("/console") || pathname.startsWith("/login")) {
+  if (
+    pathname.startsWith("/issue/") ||
+    pathname.startsWith("/messages") ||
+    pathname.startsWith("/console") ||
+    pathname.startsWith("/login")
+  ) {
     return false;
   }
   if (/(poster|minutes|covenant|report)/.test(pathname)) return false;

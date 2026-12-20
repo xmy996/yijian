@@ -263,7 +263,7 @@ export async function composeBundlesWithLLm(
     ok: rule.ok,
     bundles: rule.bundles,
     source: "rule_fallback",
-    fallback_reason: result.error ?? "生成模型不可用，已改用规则组合",
+    fallback_reason: result.notice ?? result.error ?? "生成模型不可用，已改用规则组合",
     note: rule.note,
   };
 }

@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getUserCommunity } from "@/lib/server/community-store";
 import {
+  clearModelConfig,
   getMaskedModelConfig,
   upsertModelConfig,
   type ModelConfigInput,
@@ -51,6 +52,22 @@ export async function GET() {
 
   const masked = await getMaskedModelConfig(actor.communityId);
   return NextResponse.json(masked);
+}
+
+/** DELETE：清空本社区 BYOK，切回平台默认模型（清理失效配置 / 测试数据） */
+export async function DELETE() {
+  const actor = await resolveActor();
+  if (!actor.ok) return actor.response;
+  try {
+    await clearModelConfig(actor.admin, actor.communityId, actor.user.id);
+    const masked = await getMaskedModelConfig(actor.communityId);
+    return NextResponse.json({ ok: true, cleared: true, community_id: actor.communityId, config: masked });
+  } catch (error) {
+    return NextResponse.json(
+      { error: "CLEAR_FAILED", message: error instanceof Error ? error.message : String(error) },
+      { status: 500 }
+    );
+  }
 }
 
 /** PUT：保存（部分更新）。空字段不覆盖旧值；掩码形态不会被当作真实 key 写入。 */

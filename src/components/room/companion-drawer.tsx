@@ -18,12 +18,17 @@ import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
 import { useSpeech } from "@/lib/use-speech";
 import { SpeakButton } from "@/components/room/speak-button";
 import type { TranslationResult } from "@/lib/generation-translator";
+import { BYOK_REQUIRED_MESSAGE, providerLabel, sourceDescriptor } from "@/lib/agent-source";
+import { detectMasterIntent } from "@/lib/intent-router";
+import type { ActionCard } from "@/lib/agent-router";
 
 interface Turn {
   role: "user" | "assistant";
   content: string;
   critique?: string[];
   coachTip?: string;
+  cards?: ActionCard[];
+  routingLabel?: string;
 }
 
 interface Citation {
@@ -41,6 +46,7 @@ interface CompanionResponse {
   reply?: string;
   suggestion?: string;
   source?: "llm" | "rule_fallback" | "community_memory";
+  provider?: string | null;
   fallback_reason?: string | null;
   persona_hints?: string[];
   memory_hit?: boolean;
@@ -157,7 +163,8 @@ export function CompanionDrawer({
   const [subtext, setSubtext] = useState("");
   const [copied, setCopied] = useState(false);
   const [counterpart, setCounterpart] = useState("");
-  const [source, setSource] = useState<"llm" | "rule_fallback" | "community_memory" | null>(null);
+  const [source, setSource] = useState<"llm" | "rule_fallback" | "community_memory" | "template" | null>(null);
+  const [provider, setProvider] = useState<string | null>(null);
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
   const [personaHints, setPersonaHints] = useState<string[]>([]);
   const [citations, setCitations] = useState<Citation[]>([]);
@@ -175,6 +182,8 @@ export function CompanionDrawer({
   const [translation, setTranslation] = useState<TranslationResult | null>(null);
   const [translating, setTranslating] = useState(false);
   const [translationError, setTranslationError] = useState<string | null>(null);
+  const [translationProvider, setTranslationProvider] = useState<string | null>(null);
+  const [translationNotice, setTranslationNotice] = useState<string | null>(null);
   const [translationCopied, setTranslationCopied] = useState(false);
   const [quickHelpOpen, setQuickHelpOpen] = useState(false);
   const [namingOpen, setNamingOpen] = useState(false);
@@ -279,6 +288,47 @@ export function CompanionDrawer({
     if (!override) setInput("");
     setLoading(true);
     try {
+      // 第七十二阶段：强意图（搬离/发起议题/查依据/问判例/催办/我的履约/调解话术/沉默者关怀）由总管家先路由
+      if (mode === "advise" && detectMasterIntent(message) !== "personal_whisper") {
+        const routedResponse = await fetch("/api/agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message,
+            side: "resident",
+            scene: "companion",
+            context: { kind: "issue", id: issueId, label: "当前议题" },
+          }),
+        });
+        const routedPayload = (await routedResponse.json()) as {
+          reply?: { text?: string; cards?: ActionCard[]; source?: "llm" | "rule_fallback" | "community_memory" | "template"; provider?: string | null };
+          routing?: { intent_label?: string; community_name?: string | null; context?: string; source_label?: string };
+          message?: string;
+          error?: string;
+        };
+        if (!routedResponse.ok || !routedPayload.reply?.text) {
+          throw new Error(routedPayload.message ?? routedPayload.error ?? "小议暂时没有回应");
+        }
+        setTurns([
+          ...nextTurns,
+          {
+            role: "assistant",
+            content: routedPayload.reply.text,
+            cards: routedPayload.reply.cards ?? [],
+            routingLabel: [
+              routedPayload.routing?.intent_label,
+              routedPayload.routing?.community_name,
+              routedPayload.routing?.context ? `上下文：${routedPayload.routing.context}` : null,
+              routedPayload.routing?.source_label,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          },
+        ]);
+        setSource(routedPayload.reply.source ?? "template");
+        setProvider(routedPayload.reply.provider ?? null);
+        return;
+      }
       const response = await fetch(`/api/issues/${issueId}/companion`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -302,7 +352,7 @@ export function CompanionDrawer({
       const payload = (await response.json()) as CompanionResponse;
       if (!response.ok) throw new Error(payload.message ?? payload.error ?? "议小伴暂时没有回应");
       if (payload.ai_unavailable) {
-        setError(payload.ai_message ?? "当前社区未配置有效的 AI 模型，请主持人前往治理台配置自带的 API Key。");
+        setError(payload.ai_message ?? BYOK_REQUIRED_MESSAGE);
       }
       if (mode === "sandbox") {
         setTurns([
@@ -315,6 +365,7 @@ export function CompanionDrawer({
           },
         ]);
         setSource(payload.source ?? "llm");
+        setProvider(payload.provider ?? null);
         setFallbackReason(payload.fallback_reason ?? null);
         return;
       }
@@ -323,6 +374,7 @@ export function CompanionDrawer({
       setSubtext(payload.subtext ?? "");
       setCounterpart(payload.counterpart_summary ?? "");
       setSource(payload.source ?? "llm");
+      setProvider(payload.provider ?? null);
       setFallbackReason(payload.fallback_reason ?? null);
       setPersonaHints(payload.persona_hints ?? []);
       setCitations(payload.citations ?? []);
@@ -357,12 +409,13 @@ export function CompanionDrawer({
       const payload = (await response.json()) as CompanionResponse;
       if (!response.ok) throw new Error(payload.message ?? payload.error ?? "议小伴暂时没有回应");
       if (payload.ai_unavailable) {
-        setError(payload.ai_message ?? "当前社区未配置有效的 AI 模型，请主持人前往治理台配置自带的 API Key。");
+        setError(payload.ai_message ?? BYOK_REQUIRED_MESSAGE);
       }
       setSuggestion(payload.suggestion ?? "");
       setStrengths(payload.strengths ?? []);
       setRisks(payload.risks ?? []);
       setSource(payload.source ?? "llm");
+      setProvider(payload.provider ?? null);
       setFallbackReason(payload.fallback_reason ?? null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "议小伴暂时没有回应");
@@ -403,6 +456,8 @@ export function CompanionDrawer({
     setTranslating(true);
     setTranslationError(null);
     setTranslation(null);
+    setTranslationNotice(null);
+    setTranslationProvider(null);
     setTranslationCopied(false);
     try {
       const response = await fetch(`/api/issues/${issueId}/translate`, {
@@ -414,11 +469,16 @@ export function CompanionDrawer({
         translation?: TranslationResult;
         error?: string;
         message?: string;
+        provider?: string;
+        notice?: string | null;
       };
       if (!response.ok || !payload.translation) {
         throw new Error(payload.message ?? payload.error ?? "翻译失败");
       }
       setTranslation(payload.translation);
+      setTranslationProvider(payload.provider ?? (payload.translation.source === "ai" ? "platform" : "rule"));
+      setTranslationNotice(payload.notice ?? null);
+      if (payload.notice) setTranslationError(`${payload.notice}。当前是规则版翻译，可能不够贴合。`);
     } catch (reason) {
       setTranslationError(reason instanceof Error ? reason.message : "翻译失败");
     } finally {
@@ -445,9 +505,7 @@ export function CompanionDrawer({
         <header className="flex items-start justify-between gap-3 border-b border-orange-100 px-4 py-3">
           <div>
             <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-orange-200 to-teal-100 text-xs font-semibold text-orange-900">
-                伴
-              </span>
+              <XiaoyiFace size={28} state="idle" />
               <h2 className="text-sm font-semibold">{companionName} · 我的社区伙伴</h2>
               <span className="rounded-full bg-gray-50 px-2 py-0.5 text-[10px] text-gray-400">私密</span>
               <button
@@ -566,8 +624,11 @@ export function CompanionDrawer({
             >
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-teal-900">跨代际翻译 · 只在这里可见</h3>
-                <span className="rounded-full bg-white px-2 py-0.5 text-[9px] text-stone-500 ring-1 ring-stone-200">
-                  {translation.source === "ai" ? "AI 推测" : "本地规则"} ·{" "}
+                <span
+                  data-testid="companion-translation-source"
+                  className="rounded-full bg-white px-2 py-0.5 text-[9px] text-stone-500 ring-1 ring-stone-200"
+                >
+                  {translation.source === "ai" ? `AI 生成 · ${providerLabel(translationProvider)}` : "规则版兜底 · 可能不够贴合"} ·{" "}
                   {translation.confidence === "high" ? "较有把握" : translation.confidence === "medium" ? "供参考" : "证据不足"}
                 </span>
               </div>
@@ -740,6 +801,56 @@ export function CompanionDrawer({
                   </p>
                 )}
                 <p className="whitespace-pre-wrap">{turn.content}</p>
+                {turn.role === "assistant" && turn.routingLabel && (
+                  <p data-testid="companion-drawer-routing" className="mt-1 break-words text-[9px] leading-4 text-stone-400">
+                    {turn.routingLabel}
+                  </p>
+                )}
+                {turn.role === "assistant" && turn.cards && turn.cards.length > 0 && (
+                  <div className="mt-1.5 space-y-1.5">
+                    {turn.cards.map((card) => (
+                      <div key={card.id} className="rounded-lg border border-orange-100 bg-orange-50/50 p-2">
+                        {card.detail && <p className="text-[11px] leading-5 text-stone-600">{card.detail}</p>}
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="companion-drawer-card-confirm"
+                            onClick={() => {
+                              if (card.primary?.href && !card.primary?.action) {
+                                window.location.href = card.primary.href;
+                                return;
+                              }
+                              void fetch("/api/agent/action", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  action: card.primary?.action ?? "acknowledge",
+                                  payload: { ...(card.primary?.payload ?? {}), card_id: card.id, agent: card.agent, kind: card.kind },
+                                }),
+                              }).then((res) => {
+                                if (!res.ok) return;
+                                setTurns((prev) =>
+                                  prev.map((entry, entryIndex) =>
+                                    entryIndex === index
+                                      ? {
+                                          ...entry,
+                                          cards: (entry.cards ?? []).filter((item) => item.id !== card.id),
+                                          content: `${entry.content}\n已确认。小议不会自动替你对外发送。`,
+                                        }
+                                      : entry
+                                  )
+                                );
+                              });
+                            }}
+                            className="rounded-full bg-orange-600 px-2.5 py-1 text-[10px] font-medium text-white"
+                          >
+                            {card.confirm_label ?? card.primary?.label ?? "确认发送"}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {turn.coachTip && (
                   <p className="mt-1 rounded-lg bg-teal-50 px-2 py-1 text-[11px] leading-5 text-teal-900">
                     教练提示：{turn.coachTip}
@@ -895,8 +1006,11 @@ export function CompanionDrawer({
                 <h3 className="text-xs font-medium text-teal-900">
                   {mode === "sandbox" ? "沙盘演练总结话术" : `${companionName}拟的话术草稿`}
                 </h3>
-                <span className="rounded-full bg-white px-1.5 py-0.5 text-[10px] text-stone-500">
-                  {source === "rule_fallback" ? "规则版草稿" : "AI 结合你的偏好生成"}
+                <span
+                  data-testid="companion-source"
+                  className="rounded-full bg-white px-1.5 py-0.5 text-[10px] text-stone-500"
+                >
+                  {sourceDescriptor({ source, provider })}
                 </span>
                 <span className="ml-auto">
                   <SpeakButton
@@ -1078,7 +1192,7 @@ export function CompanionDrawer({
                 placeholder={
                   mode === "sandbox"
                     ? `对「${difficultyMeta.label}」说出你准备发到厅里的话，我来反驳…`
-                    : "在这儿吐槽、说气话都行，说完我帮你整理…"
+                    : "直接说事：搬离 / 查依据 / 问判例 / 调解话术…"
                 }
                 className="max-h-28 min-h-[44px] w-full resize-none rounded-xl border border-orange-200 px-3 py-2 text-sm outline-none focus:border-orange-400"
               />
@@ -1093,7 +1207,7 @@ export function CompanionDrawer({
                   : "rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50"
               }
             >
-              {loading ? "思考中…" : mode === "sandbox" ? "开始对练" : `问${companionName}`}
+              {loading ? "思考中…" : mode === "sandbox" ? "开始对练" : "让小议接住"}
             </button>
           </div>
           <p className="mt-1.5 text-[10px] leading-4 text-black/40">

@@ -1,4 +1,7 @@
 import type { createAdminClient } from "@/lib/supabase/admin";
+import { DEFAULT_COMMUNITY_ID } from "@/lib/community";
+import { logBelongsToCommunity } from "@/lib/community-isolation";
+import { resolveIssueCommunity } from "@/lib/server/community-store";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -54,12 +57,8 @@ export async function loadCareRadar(admin: Admin, communityId: string): Promise<
     const metadata = record(row.metadata);
     if (typeof metadata.community_id === "string") issueCommunity.set(row.target_id as string, metadata.community_id);
   }
-  const localIssues = new Set(
-    issueIds.filter((id) => {
-      const owner = issueCommunity.get(id);
-      return owner === undefined || owner === communityId;
-    })
-  );
+  // 第七十阶段修复：历史遗留（无显式归属）只归默认社区，不能算作任意新社区的本地议题
+  const localIssues = new Set(issueIds.filter((id) => resolveIssueCommunity(id, issueCommunity) === communityId));
   const userIds = [
     ...new Set((memberRows ?? []).filter((row) => localIssues.has(row.issue_id)).map((row) => row.user_id as string)),
   ];
@@ -72,17 +71,19 @@ export async function loadCareRadar(admin: Admin, communityId: string): Promise<
   }
 
   const since = new Date(Date.now() - 30 * 86400000).toISOString();
+  const localIssueIds = [...localIssues];
   const [{ data: profiles }, { data: recentMessages }, { data: distressRows }, usersResult] = await Promise.all([
     admin.from("profiles").select("id, display_name, age_mode, role").in("id", userIds),
     admin
       .from("room_messages")
       .select("sender_id")
       .in("sender_id", userIds)
+      .in("issue_id", localIssueIds)
       .gte("created_at", since)
       .limit(2000),
     admin
       .from("audit_logs")
-      .select("actor_id")
+      .select("actor_id, metadata")
       .eq("action", DISTRESS_ACTION)
       .in("actor_id", userIds)
       .gte("created_at", since)
@@ -95,6 +96,8 @@ export async function loadCareRadar(admin: Admin, communityId: string): Promise<
   for (const row of distressRows ?? []) {
     const actor = row.actor_id as string | null;
     if (!actor) continue;
+    // 情绪信号只统计本社区（或历史默认社区）内产生的记录
+    if (!logBelongsToCommunity(row.metadata, communityId, DEFAULT_COMMUNITY_ID)) continue;
     distressCount.set(actor, (distressCount.get(actor) ?? 0) + 1);
   }
   const lastSeen = new Map<string, string | null>();

@@ -1,15 +1,6 @@
-import { AppNav } from "@/components/app-nav";
-import { KbBrowser } from "@/components/kb/kb-browser";
+import { redirect } from "next/navigation";
 
-export default async function KbPage({ searchParams }: { searchParams: Promise<{ entry?: string }> }) {
-  const { entry } = await searchParams;
-
-  return (
-    <>
-      <AppNav />
-      <main className="mx-auto max-w-5xl px-4 py-8">
-        <KbBrowser initialEntryId={entry ?? null} />
-      </main>
-    </>
-  );
+/** 第六十四阶段：智库收进议小伴能力层，不再占主导航。 */
+export default function KbRedirectPage() {
+  redirect("/messages?c=companion&tool=kb");
 }

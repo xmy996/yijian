@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadIssueContext } from "@/lib/server/issue-context";
-import { chatJsonDetailed, isAiUnavailable, AI_UNAVAILABLE_MESSAGE } from "@/lib/llm";
+import { loadAgentPromptContext } from "@/lib/server/agent-context";
+import { providerFromOutcome } from "@/lib/agent-source";
+import { chatConfigured, chatJsonDetailed, isAiUnavailable, AI_UNAVAILABLE_MESSAGE } from "@/lib/llm";
+import { failureNotice } from "@/lib/agent-source";
 import { guardAiRequest } from "@/lib/server/ai-quota";
 import { heatFromBodies, HEAT_META } from "@/lib/sentiment";
 
@@ -72,13 +75,20 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   });
 
   const title = (issueRow?.title as string | undefined) ?? "本议题";
-  const user = `议题：${title}\n火药味：${HEAT_META[heat.heat].label}（健康度 ${heat.score}）\n最近讨论：\n${lines.join("\n")}`;
+  const promptContext = await loadAgentPromptContext(admin, {
+    userId: context.userId,
+    communityId: context.communityId,
+    issueId: id,
+    surfaceLabel: "议题讨论总结",
+    profile: { display_name: context.displayName, role: context.role },
+  });
+  const user = `${promptContext.promptBlock}\n议题：${title}\n火药味：${HEAT_META[heat.heat].label}（健康度 ${heat.score}）\n最近讨论：\n${lines.join("\n")}`;
 
   const result = await chatJsonDetailed(SUMMARY_SYSTEM, user, undefined, context.communityId);
   if (result.configured && result.data) {
     const summary = typeof result.data.summary === "string" ? result.data.summary.trim() : "";
     if (summary) {
-      return NextResponse.json({ summary, source: "llm" as const });
+      return NextResponse.json({ summary, source: "llm" as const, provider: providerFromOutcome(result.source) });
     }
   }
 
@@ -89,8 +99,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     summary: fallback,
     source: "fallback" as const,
     error: result.error ?? null,
+    notice: result.notice ?? null,
     ai_unavailable: unavailable,
-    ai_message: unavailable ? AI_UNAVAILABLE_MESSAGE : null,
+    ai_message: unavailable
+      ? (result.notice ?? failureNotice(result, { platformConfigured: chatConfigured() }) ?? AI_UNAVAILABLE_MESSAGE)
+      : null,
   });
 }
 

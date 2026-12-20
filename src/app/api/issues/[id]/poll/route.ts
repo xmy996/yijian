@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { PollState } from "@/lib/poll";
 import { derivePollClosure, loadPollState } from "@/lib/server/poll-store";
 import { syncExperienceCard } from "@/lib/server/experience";
+import { syncPrecedentForIssue } from "@/lib/server/precedent-store";
 import { getUserOwnership } from "@/lib/server/ownership-store";
 import {
   buildTenantDemandText,
@@ -198,6 +199,7 @@ async function closePoll(
 
   // 极简表决结案同样自动复盘，生成社区经验卡片
   await syncExperienceCard(admin, issueId, userId);
+  await syncPrecedentForIssue(admin, issueId, userId);
 
   const next = await loadPollState(admin, issueId, userId);
   return NextResponse.json({ poll: next });

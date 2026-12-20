@@ -52,8 +52,8 @@ function todayKey(): string {
 
 /**
  * 全局顶部导航：按登录态与角色渲染不同动线。
- * - 居民端：首页 / 议见厅 / 社区动态 / 智库 / 我的（绝不出现治理台入口）
- * - 管理端（admin / facilitator / committee）：居民导航 + 醒目的「工作台·管理端」按钮
+ * - 居民端（第六十三阶段极简壳）：会话 / 群聊 / 议小伴 / 我的（绝不出现治理台入口）
+ * - 管理端（admin / facilitator / committee）：居民导航 + 醒目的「治理台 · 主任台」按钮
  * - 访客（未登录）：公开导航 + 醒目「登录 / 注册」按钮
  * 登录态与个人资料统一走 /api/session，不再在每个页面分散判断。
  *
@@ -122,28 +122,34 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
   const loggedIn = Boolean(user);
   const management = user ? isManagementRole(user.role) : false;
 
+  // 第六十四阶段：顶部导航收敛——普通角色只有「消息」「我的」，不再并列「会话 / 群聊 / 议小伴」
   const residentLinks = [
-    { href: "/", label: "首页" },
-    { href: "/issues", label: "议见厅" },
-    { href: "/community", label: "社区动态" },
-    { href: "/practices", label: "案例库" },
-    { href: "/kb", label: "智库" },
+    { href: "/messages", label: "消息" },
     { href: "/me", label: "我的" },
   ];
 
   const guestLinks = [
-    { href: "/", label: "首页" },
-    { href: "/login?redirectTo=%2Fissues", label: "议见厅" },
-    { href: "/community", label: "社区动态" },
-    { href: "/kb", label: "智库" },
+    { href: "/login?redirectTo=%2Fmessages", label: "消息" },
+    { href: "/login?redirectTo=%2Fme", label: "我的" },
   ];
 
   const links = loggedIn ? residentLinks : guestLinks;
 
-  /** 首页只在精确匹配时高亮；议见厅包含 /issues 与 /issue/* 议事厅 */
+  /** 消息包含 /messages 与旧 /issue/* 对话流；我的包含 /me 及其子页 */
   function isActive(href: string): boolean {
     if (href === "/") return pathname === "/";
-    if (href === "/issues") return pathname === "/issues" || pathname.startsWith("/issue/");
+    if (href === "/messages") {
+      return (
+        pathname === "/messages" ||
+        pathname === "/issues" ||
+        pathname === "/community" ||
+        pathname.startsWith("/issue/") ||
+        pathname === "/me/companion"
+      );
+    }
+    if (href === "/me") {
+      return pathname === "/me" || (pathname.startsWith("/me/") && pathname !== "/me/companion");
+    }
     return pathname === href || pathname.startsWith(`${href}/`);
   }
 
@@ -161,11 +167,11 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
             <>
               {management && (
                 <Link
-                  href="/console/admin"
+                  href="/console"
                   data-testid="nav-management-entry"
                   className="rounded-full bg-[#FF7A45] px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#ff8a5c]"
                 >
-                  工作台 · 管理端
+                  主任台
                 </Link>
               )}
               <NotificationBell />
