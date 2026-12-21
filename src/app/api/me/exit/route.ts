@@ -41,6 +41,37 @@ export async function POST(request: Request) {
     await admin.from("negotiation_profiles").delete().eq("user_id", user.id);
   }
 
+  // 第七十四阶段：搬离/退出时个人记忆随数据权利一并处理（不再被议小伴读取）
+  await admin
+    .from("negotiation_profiles")
+    .upsert(
+      { user_id: user.id, value_tags: [], concern_domains: [], expression_style: "", updated_at: new Date().toISOString() },
+      { onConflict: "user_id" }
+    );
+  await admin.from("audit_logs").insert([
+    {
+      actor_id: user.id,
+      action: "user_building",
+      target_type: "profile",
+      target_id: null,
+      metadata: { building: "", reason: "user_exit_community" },
+    },
+    {
+      actor_id: user.id,
+      action: "user_ownership",
+      target_type: "profile",
+      target_id: null,
+      metadata: { ownership: null, reason: "user_exit_community" },
+    },
+    {
+      actor_id: user.id,
+      action: "companion_memory_deleted",
+      target_type: "companion_memory",
+      target_id: null,
+      metadata: { kind: "all", item_id: "all", reason: "user_exit_community", mode, community_id: communityId },
+    },
+  ]);
+
   // 审计日志
   await admin.from("audit_logs").insert({
     actor_id: user.id,

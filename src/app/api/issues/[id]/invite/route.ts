@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getUserCommunityAccess } from "@/lib/server/community-store";
+import { issueBelongsToCommunity } from "@/lib/server/community-scope";
 import {
   createIssueInvites,
   getIssueInviteOverview,
@@ -15,6 +17,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   const admin = createAdminClient();
+  const access = await getUserCommunityAccess(admin, user.id);
+  if (!access.communityId) {
+    return NextResponse.json({ error: "NEEDS_COMMUNITY", message: "请先选择小区并加入后再邀请邻居。" }, { status: 403 });
+  }
+  if (!(await issueBelongsToCommunity(admin, id, access.communityId))) {
+    return NextResponse.json({ error: "CROSS_COMMUNITY", message: "不能跨小区查看或邀请其他议题的邻居。" }, { status: 403 });
+  }
   const overview = await getIssueInviteOverview(admin, id, user.id);
   if (!overview) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
   return NextResponse.json(overview);
@@ -42,6 +51,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const admin = createAdminClient();
+  const access = await getUserCommunityAccess(admin, user.id);
+  if (!access.communityId) {
+    return NextResponse.json({ error: "NEEDS_COMMUNITY", message: "请先选择小区并加入后再邀请邻居。" }, { status: 403 });
+  }
+  if (!(await issueBelongsToCommunity(admin, id, access.communityId))) {
+    return NextResponse.json({ error: "CROSS_COMMUNITY", message: "不能跨小区邀请其他议题的邻居。" }, { status: 403 });
+  }
   const { data: profile } = await admin.from("profiles").select("display_name").eq("id", user.id).maybeSingle();
   const result = await createIssueInvites(admin, {
     issueId: id,

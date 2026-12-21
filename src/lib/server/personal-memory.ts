@@ -14,7 +14,8 @@ export type MemoryItemKind =
   | "value"
   | "expression"
   | "concession"
-  | "adopted_stance";
+  | "adopted_stance"
+  | "credit";
 
 export interface MemoryItem {
   id: string;
@@ -39,6 +40,13 @@ export interface PersonalMemory {
     expression_style: string;
     concessions: number;
     adopted_stances: number;
+    fidelity_credit: {
+      total: number;
+      done: number;
+      in_progress: number;
+      overdue: number;
+      rate: number;
+    };
   };
   note: string;
 }
@@ -160,9 +168,10 @@ export async function loadPersonalMemory(
     });
   }
 
-  // 历史让步 / 被采纳立场：只在当前社区内、只认真实交换记录与已确认谈拢卡
+  // 历史让步 / 被采纳立场 / 履约信用：只在当前社区内、只认真实记录
   let concessionsCount = 0;
   let adoptedCount = 0;
+  let fidelityCredit = { total: 0, done: 0, in_progress: 0, overdue: 0, rate: 0 };
   if (communityId) {
     const scopedIssues = await loadIssuesForUser(admin, userId, communityId);
     const issueIds = scopedIssues.map((issue) => issue.id);
@@ -237,20 +246,66 @@ export async function loadPersonalMemory(
         });
       }
     }
+
+    // 履约信用：只统计当前社区内真实分配给你的任务（不编造没有发生的履约）
+    if (issueIds.length > 0) {
+      const { data: taskRows } = await admin
+        .from("tasks")
+        .select("id, status, due_date")
+        .eq("assignee", userId)
+        .in("issue_id", issueIds)
+        .limit(200);
+      const today = new Date().toISOString().slice(0, 10);
+      let done = 0;
+      let inProgress = 0;
+      let overdue = 0;
+      for (const row of taskRows ?? []) {
+        const status = String(row.status ?? "");
+        const due = typeof row.due_date === "string" ? row.due_date.slice(0, 10) : "";
+        if (status === "done" || status === "completed" || status === "verified") {
+          done += 1;
+        } else if (due && due < today) {
+          overdue += 1;
+        } else {
+          inProgress += 1;
+        }
+      }
+      const total = done + inProgress + overdue;
+      const rate = total > 0 ? Math.round((done / total) * 100) : 0;
+      fidelityCredit = { total, done, in_progress: inProgress, overdue, rate };
+      if (total > 0 && !deletedMarkers.has("all") && !deletedMarkers.has("credit")) {
+        items.push({
+          id: "credit",
+          kind: "credit",
+          label: "履约信用",
+          value: `已完成 ${done} 项、进行中 ${inProgress} 项、逾期 ${overdue} 项（兑现率 ${rate}%）`,
+          source: "履约台账 · 当前社区真实任务记录",
+          source_ref: "/me",
+          removable: true,
+        });
+      }
+    }
   }
+
+  const visible = (id: string) => !deletedMarkers.has("all") && !deletedMarkers.has(id);
+  const visibleConcerns = concerns.filter((domain) => visible(`concern:${domain}`));
+  const visibleValueTags = valueTags.filter((tag) => visible(`value:${tag}`));
 
   return {
     community_id: communityId,
     generated_at: new Date().toISOString(),
     items,
     summary: {
-      building: building || "",
-      ownership: ownership ? ownershipLabel(ownership) : "",
-      concerns,
-      value_tags: valueTags,
-      expression_style: expression ? expressionLabel(expression) : "",
+      building: visible("building") ? building || "" : "",
+      ownership: visible("ownership") && ownership ? ownershipLabel(ownership) : "",
+      concerns: visibleConcerns,
+      value_tags: visibleValueTags,
+      expression_style: visible("expression") && expression ? expressionLabel(expression) : "",
       concessions: concessionsCount,
       adopted_stances: adoptedCount,
+      fidelity_credit: deletedMarkers.has("all") || deletedMarkers.has("credit")
+        ? { total: 0, done: 0, in_progress: 0, overdue: 0, rate: 0 }
+        : fidelityCredit,
     },
     note: "这里只显示你真实填写或真实发生过的记录；没有记录时不会补造。",
   };
@@ -353,6 +408,8 @@ export async function loadMemoryPromptLine(
   if (adopted.length > 0) {
     parts.push(`被采纳立场：${adopted.map((item) => item.value).join("；")}`);
   }
+  const credit = memory.items.find((item) => item.kind === "credit");
+  if (credit) parts.push(`履约信用：${credit.value}`);
   if (parts.length === 0) return null;
   return `议小伴记住的真实个人记忆（仅来自档案与真实记录，禁止编造）：${parts.join("；")}`;
 }

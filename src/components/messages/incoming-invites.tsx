@@ -65,9 +65,14 @@ export function IncomingInvites({ onChanged }: { onChanged?: (issueId?: string) 
         <div key={invite.id} className="flex items-start gap-2">
           <XiaoyiFace size={26} state="speaking" />
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] leading-4 text-stone-700">
-              {invite.from_name} 邀请你加入议题
-              <span className="font-medium text-teal-900">「{invite.issue_title}」</span>
+            <p className="flex flex-wrap items-center gap-1.5 text-[11px] leading-4 text-stone-700">
+              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] text-amber-900" data-testid="issue-invite-pending">
+                待确认
+              </span>
+              <span>
+                {invite.from_name} 邀请你加入议题
+                <span className="font-medium text-teal-900">「{invite.issue_title}」</span>
+              </span>
             </p>
             <div className="mt-1 flex flex-wrap gap-1.5">
               <button

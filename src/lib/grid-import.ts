@@ -9,6 +9,8 @@ export interface GridImportRow {
   room: string;
   name: string;
   phone_tail: string;
+  role?: string;
+  invite_code?: string;
 }
 
 export interface GridCsvParseResult {
@@ -93,8 +95,10 @@ export function parseGridCsv(text: string): GridCsvParseResult {
         room: indexOf("房号", 2),
         name: indexOf("姓名", 3),
         phone: indexOf("手机", 4),
+        role: indexOf("角色", -1),
+        invite: indexOf("邀请码", -1),
       }
-    : { building: 0, unit: 1, room: 2, name: 3, phone: 4 };
+    : { building: 0, unit: 1, room: 2, name: 3, phone: 4, role: -1, invite: -1 };
 
   const rows: GridImportRow[] = [];
   table.slice(hasHeader ? 1 : 0).forEach((line, index) => {
@@ -110,12 +114,16 @@ export function parseGridCsv(text: string): GridCsvParseResult {
       return;
     }
     const phoneTail = (line[columns.phone] ?? "").replace(/\D/g, "").slice(-4);
+    const role = columns.role >= 0 ? (line[columns.role] ?? "").trim().slice(0, 20) : "";
+    const inviteCode = columns.invite >= 0 ? (line[columns.invite] ?? "").trim().toUpperCase().slice(0, 32) : "";
     rows.push({
       building,
       unit: (line[columns.unit] ?? "").trim(),
       room: (line[columns.room] ?? "").trim(),
       name,
       phone_tail: phoneTail,
+      ...(role ? { role } : {}),
+      ...(inviteCode ? { invite_code: inviteCode } : {}),
     });
   });
 

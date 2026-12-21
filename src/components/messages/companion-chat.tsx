@@ -412,7 +412,7 @@ export function CompanionChat({
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
                     <span
                       data-testid="companion-reply-source"
-                      className={item.source === "rule_fallback" ? "text-amber-700" : "text-stone-400"}
+                      className={`min-w-0 break-words leading-4 ${item.source === "rule_fallback" ? "text-amber-700" : "text-stone-400"}`}
                     >
                       {sourceLabel(item.source, item.provider)}
                       {item.notice ? ` · ${item.notice}` : ""}

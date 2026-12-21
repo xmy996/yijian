@@ -286,9 +286,17 @@ export async function POST(request: Request) {
         message: `不能跨小区查看或操作「${hit.communityName}」，请先切换到你自己的小区（当前：${resolvedCommunityName}）。`,
         routing: {
           intent: "cross_community_rejected",
+          intent_label: "跨社区拒绝",
           community_id: access.communityId ?? null,
           community_name: resolvedCommunityName,
-          context: resolvedCommunityName,
+          context: typeof rawContext.label === "string" && rawContext.label.trim() ? rawContext.label.trim() : resolvedCommunityName,
+          context_kind: typeof rawContext.kind === "string" ? rawContext.kind : "community",
+          surface: side,
+          user: {
+            id: user.id,
+            display_name: (profile?.display_name as string | null | undefined) ?? "居民",
+            role: (profile?.role as string | null | undefined) ?? "resident",
+          },
           source: "rule",
           source_label: "规则 · 跨社区拒绝",
           degraded: false,
@@ -308,7 +316,9 @@ export async function POST(request: Request) {
       reason: "explicit_community_mismatch",
     });
   }
-  const crossHit = detectCrossCommunityRequest(message, access.communityId, resolvedCommunityName);
+  // 「切换小区」是官方切换流程（只打开切换面板，不读取别的小区数据），不走跨社区拒绝
+  const switchIntentEarly = routeMasterIntent({ text: message, side }).intent === "switch_community";
+  const crossHit = switchIntentEarly ? null : detectCrossCommunityRequest(message, access.communityId, resolvedCommunityName);
   if (crossHit) {
     return rejectCrossCommunity({
       communityId: crossHit.communityId,
@@ -424,6 +434,12 @@ export async function POST(request: Request) {
       community_name: resolvedCommunityName,
       context: effectiveContext.label,
       context_kind: effectiveContext.kind,
+      surface: side,
+      user: {
+        id: user.id,
+        display_name: (profile?.display_name as string | null | undefined) ?? "居民",
+        role: (profile?.role as string | null | undefined) ?? "resident",
+      },
       requires_confirmation: master.requires_confirmation,
       degraded: input.degraded,
     };
@@ -481,6 +497,23 @@ export async function POST(request: Request) {
           ),
         ],
         suggestions: ["再改一下标题", "先查相关依据"],
+      };
+    }
+    if (master.intent === "switch_community") {
+      return {
+        agent: master.agent,
+        text: "切换小区会改变你看到的社区、议题和履约台账。我不会自动替你切走，也不会去读取别的小区的数据；确认后打开官方的切换小区面板，按自己的小区和楼栋重新选择。",
+        cards: [
+          confirmCard(
+            "master-switch-community",
+            "打开切换小区面板？",
+            "只打开官方定位/切换小区面板；不会自动退出当前小区，也不会跨社区读取任何数据。",
+            "来自你的原话：切换小区",
+            { label: "帮我处理", href: "/?open=location" },
+            "帮我处理"
+          ),
+        ],
+        suggestions: ["我的履约情况", "我要搬离"],
       };
     }
     if (master.intent === "move_out") {
@@ -805,6 +838,49 @@ export async function POST(request: Request) {
           matched: master.label,
         }
       : baseManagementRoute;
+
+    // 切换小区：总管家确定性模板，只打开官方切换面板，不读取别的小区数据
+    if (master.intent === "switch_community") {
+      const routedReply = await buildMasterResidentReply();
+      await logRoute(admin, user.id, {
+        intent: `${master.intent}:${message}`,
+        surface: "management",
+        scene: master.scene,
+        agent: master.agent,
+        elapsed_ms: Date.now() - startedAt,
+        degraded: false,
+        source: "rule",
+        reply_source: "template",
+        provider: "template",
+      });
+      return NextResponse.json({
+        side,
+        agent: master.agent,
+        scene: master.scene,
+        matched: master.label,
+        intent: master.intent,
+        context: effectiveContext,
+        routing: makeRouting({
+          agent: master.agent,
+          scene: master.scene,
+          source: "rule",
+          sourceType: "template",
+          degraded: false,
+        }),
+        empty: false,
+        reply: {
+          agent: master.agent,
+          text: routedReply.text,
+          cards: sanitizeCards(routedReply.cards),
+          suggestions: routedReply.suggestions,
+          source: "template" satisfies AgentReplySource,
+          provider: "template" satisfies AgentReplyProvider,
+          source_label: sourceLabel("template", "template"),
+          notice: null,
+          retryable: false,
+        },
+      });
+    }
 
     // 空社区：主任台只显示空社区引导，不调用模型也不显示别的小区行动卡
     if (communityEmpty) {

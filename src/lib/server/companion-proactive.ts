@@ -4,6 +4,26 @@ import { loadCommunityIssues } from "@/lib/server/community-scope";
 import { getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
 import { loadPersonalMemory, type PersonalMemory } from "@/lib/server/personal-memory";
 import { loadPendingRelayReminders } from "@/lib/server/redline-relay";
+import { buildCrossIssueReminderText, findRealRecordOverlap, realRecordExcerpt } from "@/lib/memory-reminder";
+
+function flattenRecordValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map((item) => flattenRecordValue(item)).filter(Boolean).join("；");
+  if (value && typeof value === "object") {
+    return Object.values(value as Record<string, unknown>)
+      .map((item) => flattenRecordValue(item))
+      .filter(Boolean)
+      .join("；");
+  }
+  return "";
+}
+
+function positionRecordText(row: Record<string, unknown>): string {
+  return [row.position, row.reasons, row.acceptable_boundaries]
+    .map((value) => flattenRecordValue(value))
+    .filter(Boolean)
+    .join("；");
+}
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -243,59 +263,108 @@ export async function getProactiveReminder(
     };
   }
 
-  // 2) 新议题：7 天内创建、未结案，且与用户真实关注领域匹配
-  if (memory.summary.concerns.length > 0) {
-    const issues = await loadCommunityIssues(admin, communityId, { limit: 80 });
-    const recentIssues = issues.filter((issue) => {
-      const created = new Date(issue.created_at).getTime();
-      return (
-        Number.isFinite(created) &&
-        now - created <= NEW_ITEM_WINDOW_MS &&
-        issue.current_stage !== "CLOSED" &&
-        !deliveredKeys.has(`issue:${issue.id}`)
-      );
-    });
-    for (const issue of recentIssues) {
-      const matchedConcern = concernMatches(`${issue.title} ${issue.template_type ?? ""}`, memory.summary.concerns);
-      if (!matchedConcern) continue;
-      const key = `issue:${issue.id}`;
-      const card = makeActionCard({
-        id: `proactive-issue-${issue.id}`,
-        agent: "companion",
-        kind: "confirm",
-        tone: "info",
-        title: `你关注的领域有新议题：${issue.title}`,
-        detail: `议小伴记得你关注「${matchedConcern}」。这个议题刚出现，要不要我先帮你梳理事实与分歧，准备一张立场卡草稿？`,
-        basis: `真实议题《${issue.title}》与你设置的关注领域「${matchedConcern}」匹配`,
-        requires_confirmation: true,
-        confirm_label: "帮我处理",
-        primary: {
-          label: "帮我处理",
-          action: "acknowledge",
-          payload: { reminder_key: key, kind: "issue", issue_id: issue.id },
-        },
-        secondary: {
-          label: "关闭",
-          action: "dismiss",
-          payload: { reminder_key: key, kind: "issue", issue_id: issue.id },
-        },
-        meta: { reminder_key: key, kind: "issue", issue_id: issue.id },
-      });
-      await recordReminderDelivered(admin, userId, { key, communityId, kind: "issue", issueId: issue.id });
-      return {
-        id: key,
-        kind: "issue",
-        title: `你关注的领域有新议题：${issue.title}`,
-        text: card.detail,
-        card,
-        source: "template",
-        source_label: "模板 · 仅你可见",
-        community_id: communityId,
-        requires_confirmation: true,
-        cooldown_minutes: Math.round(PROACTIVE_COOLDOWN_MS / 60000),
-        key,
+  // 2) 新议题：7 天内创建、未结案；优先引用用户在上一个议题里的真实立场片段，其次才是真实关注领域
+  const issues = await loadCommunityIssues(admin, communityId, { limit: 80 });
+  const recentIssues = issues.filter((issue) => {
+    const created = new Date(issue.created_at).getTime();
+    return (
+      Number.isFinite(created) &&
+      now - created <= NEW_ITEM_WINDOW_MS &&
+      issue.current_stage !== "CLOSED" &&
+      !deliveredKeys.has(`issue:${issue.id}`)
+    );
+  });
+  if (recentIssues.length === 0) return null;
+
+  const issueTitleById = new Map(issues.map((issue) => [issue.id, issue.title]));
+  const allIssueIds = issues.map((issue) => issue.id);
+  const { data: positionRows } = await admin
+    .from("position_cards")
+    .select("issue_id, position, reasons, acceptable_boundaries, created_at")
+    .eq("user_id", userId)
+    .eq("status", "published")
+    .in("issue_id", allIssueIds)
+    .order("created_at", { ascending: false })
+    .limit(30);
+  const priorRecords = ((positionRows ?? []) as Array<Record<string, unknown>>)
+    .map((row) => ({
+      issueId: String(row.issue_id ?? ""),
+      text: positionRecordText(row),
+      createdAt: String(row.created_at ?? ""),
+    }))
+    .filter((row) => row.issueId && row.text.trim().length > 0);
+
+  for (const issue of recentIssues) {
+    const issueText = `${issue.title} ${issue.template_type ?? ""}`;
+    let realRecord:
+      | { priorTitle: string; recordText: string; overlap: string }
+      | null = null;
+    for (const record of priorRecords) {
+      if (record.issueId === issue.id) continue;
+      const overlap = findRealRecordOverlap(record.text, issueText);
+      if (!overlap) continue;
+      realRecord = {
+        priorTitle: issueTitleById.get(record.issueId) ?? "之前的议题",
+        recordText: record.text,
+        overlap,
       };
+      break;
     }
+    const matchedConcern = concernMatches(issueText, memory.summary.concerns);
+    if (!realRecord && !matchedConcern) continue;
+
+    const key = `issue:${issue.id}`;
+    const title = realRecord
+      ? `有新议题和你之前的发言有关：${issue.title}`
+      : `你关注的领域有新议题：${issue.title}`;
+    const detail = realRecord
+      ? buildCrossIssueReminderText({
+          priorIssueTitle: realRecord.priorTitle,
+          recordText: realRecord.recordText,
+          issueTitle: issue.title,
+          overlap: realRecord.overlap,
+        })
+      : `你设置过关注领域「${matchedConcern}」。这个议题刚出现，要不要我先帮你梳理事实与分歧，准备一张立场卡草稿？`;
+    const basis = realRecord
+      ? `真实记录：你在《${realRecord.priorTitle}》的立场卡里提到「${realRecordExcerpt(realRecord.recordText, realRecord.overlap)}」，新议题《${issue.title}》涉及「${realRecord.overlap}」`
+      : `真实记录：你设置的关注领域「${matchedConcern}」与新议题《${issue.title}》匹配`;
+
+    const card = makeActionCard({
+      id: `proactive-issue-${issue.id}`,
+      agent: "companion",
+      kind: "confirm",
+      tone: "info",
+      title,
+      detail,
+      basis,
+      requires_confirmation: true,
+      confirm_label: "帮我处理",
+      primary: {
+        label: "帮我处理",
+        action: "acknowledge",
+        payload: { reminder_key: key, kind: "issue", issue_id: issue.id },
+      },
+      secondary: {
+        label: "关闭",
+        action: "dismiss",
+        payload: { reminder_key: key, kind: "issue", issue_id: issue.id },
+      },
+      meta: { reminder_key: key, kind: "issue", issue_id: issue.id },
+    });
+    await recordReminderDelivered(admin, userId, { key, communityId, kind: "issue", issueId: issue.id });
+    return {
+      id: key,
+      kind: "issue",
+      title,
+      text: card.detail,
+      card,
+      source: "template",
+      source_label: "模板 · 仅你可见",
+      community_id: communityId,
+      requires_confirmation: true,
+      cooldown_minutes: Math.round(PROACTIVE_COOLDOWN_MS / 60000),
+      key,
+    };
   }
 
   return null;

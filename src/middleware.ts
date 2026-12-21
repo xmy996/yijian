@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
-import { isProtectedPath, loginUrlFor } from "@/lib/auth-routes";
+import { isProtectedPath, loginUrlFor, safeRedirectPath } from "@/lib/auth-routes";
 
 /**
  * 路由守卫：
@@ -68,7 +68,11 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL(loginUrlFor(pathname, search), request.url));
   }
 
-  if (isLogin) return NextResponse.redirect(new URL("/", request.url));
+  if (isLogin) {
+    // 已登录访问登录页：尊重 redirectTo（例如 /login?redirectTo=%2Fme），不把“我的”弹回消息页
+    const target = safeRedirectPath(request.nextUrl.searchParams.get("redirectTo"), "/");
+    return NextResponse.redirect(new URL(target, request.url));
+  }
   return response;
 }
 

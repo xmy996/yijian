@@ -104,6 +104,19 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
     return () => window.removeEventListener("yijian:open-location", handler);
   }, []);
 
+  // 第七十四阶段：总管家「切换小区」确认卡跳到 /?open=location 时自动打开切换面板
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("open") !== "location") return;
+      setLocationOpen(true);
+      url.searchParams.delete("open");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      // 忽略 URL 解析失败
+    }
+  }, []);
+
   function dismissLocation() {
     try {
       window.localStorage.setItem(DISMISS_KEY, todayKey());

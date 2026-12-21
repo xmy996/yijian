@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getUserCommunityAccess, resolveCommunityName } from "@/lib/server/community-store";
 import { getCommunityJoinState } from "@/lib/server/community-membership";
+import { logPostcheck, precheckOutgoingContent } from "@/lib/server/content-safety-server";
 
 const ACTION = "community_group_message";
 const MAX_BODY = 300;
@@ -151,6 +152,39 @@ export async function POST(request: Request) {
   const authorName = (profile?.display_name as string | undefined) ?? "邻居";
   const authorRole = (profile?.role as string | undefined) ?? "resident";
 
+  // 第七十五阶段：内容安全监管智能体（大群发送前预检）
+  const precheck = await precheckOutgoingContent(admin, {
+    userId: user.id,
+    communityId,
+    surface: "community_group",
+    kind: "message",
+    text,
+    authorName,
+  });
+  if (precheck.decision === "reject") {
+    return NextResponse.json(
+      {
+        error: "CONTENT_REJECTED",
+        category: precheck.safety.category,
+        category_label: precheck.safety.categoryLabel,
+        message: precheck.message,
+      },
+      { status: 422 }
+    );
+  }
+  if (precheck.decision === "queue") {
+    return NextResponse.json(
+      {
+        pending: true,
+        moderation_id: precheck.queueId ?? null,
+        category: precheck.safety.category,
+        category_label: precheck.safety.categoryLabel,
+        message: precheck.message,
+      },
+      { status: 202 }
+    );
+  }
+
   const { data, error } = await admin
     .from("audit_logs")
     .insert({
@@ -169,6 +203,13 @@ export async function POST(request: Request) {
     .select("id, created_at")
     .single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  await logPostcheck(admin, {
+    userId: user.id,
+    communityId,
+    surface: "community_group",
+    kind: "message",
+    text,
+  });
 
   return NextResponse.json(
     {

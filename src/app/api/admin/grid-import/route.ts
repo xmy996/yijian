@@ -50,6 +50,8 @@ export async function POST(request: Request) {
       room: String(row.room ?? ""),
       name: String(row.name ?? "").trim().slice(0, 20),
       phone_tail: String(row.phone_tail ?? "").replace(/\D/g, "").slice(-4),
+      role: String(row.role ?? "").trim().slice(0, 20),
+      invite_code: String(row.invite_code ?? "").trim().toUpperCase().slice(0, 32),
     };
   });
   const invalid = rows.find((row) => !row.name || !/^[1-6]号楼$/.test(row.building));
@@ -157,6 +159,28 @@ export async function POST(request: Request) {
 
   const buildingCounts = new Map<string, number>();
   for (const row of rows) buildingCounts.set(row.building, (buildingCounts.get(row.building) ?? 0) + 1);
+
+  // 第七十五阶段：同一份导入名单写入服务端白名单条目（audit_logs），供快速加入校验；不公开返回
+  const whitelistRows = rows.map((row) => ({
+    actor_id: user.id,
+    action: "community_whitelist_entry",
+    target_type: "community",
+    target_id: null,
+    metadata: {
+      community_id: communityId,
+      name: row.name,
+      building: row.building,
+      room: row.room,
+      phone_tail: row.phone_tail,
+      role: row.role || "resident",
+      invite_code: row.invite_code || "",
+      active: true,
+      source: "grid_import",
+    },
+  }));
+  for (let start = 0; start < whitelistRows.length; start += 100) {
+    await admin.from("audit_logs").insert(whitelistRows.slice(start, start + 100));
+  }
 
   await admin.from("audit_logs").insert({
     actor_id: user.id,

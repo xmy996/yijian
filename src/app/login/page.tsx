@@ -442,6 +442,14 @@ export default function LoginPage() {
     <>
       <AppNav />
       <main className="mx-auto w-full max-w-lg px-3 pb-12 pt-4 md:px-4" data-testid="login-guide-page">
+        <Link
+          href="/demo"
+          data-testid="demo-entry-link"
+          className="mb-3 flex flex-wrap items-center justify-between gap-1 rounded-2xl border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs text-teal-900 transition hover:border-teal-400"
+        >
+          <span className="font-medium">无需登录 · 先看成果预览（翠芳小区演示沙盘）</span>
+          <span className="text-[11px] text-teal-700">进入演示 →</span>
+        </Link>
         <div className="rounded-3xl border border-orange-200 bg-gradient-to-br from-orange-50/80 via-white to-teal-50/50 p-3.5 shadow-sm md:p-5" data-testid="guest-butler">
           <div className="flex items-start gap-2.5">
             <XiaoyiFace size={44} state={step === "done" ? "speaking" : "listening"} />

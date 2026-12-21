@@ -45,13 +45,43 @@ export async function POST() {
     );
   }
 
-  await admin.from("audit_logs").insert({
-    actor_id: user.id,
-    action: "user_anonymized",
-    target_type: "profile",
-    target_id: user.id,
-    metadata: { messages_updated: rows.length },
-  });
+  // 第七十四阶段：脱敏时一并清掉议小伴记住的个人档案与关注，不再注入后续对话
+  await admin
+    .from("negotiation_profiles")
+    .upsert(
+      { user_id: user.id, value_tags: [], concern_domains: [], expression_style: "", updated_at: new Date().toISOString() },
+      { onConflict: "user_id" }
+    );
+  await admin.from("audit_logs").insert([
+    {
+      actor_id: user.id,
+      action: "user_building",
+      target_type: "profile",
+      target_id: null,
+      metadata: { building: "", reason: "user_anonymized" },
+    },
+    {
+      actor_id: user.id,
+      action: "user_ownership",
+      target_type: "profile",
+      target_id: null,
+      metadata: { ownership: null, reason: "user_anonymized" },
+    },
+    {
+      actor_id: user.id,
+      action: "companion_memory_deleted",
+      target_type: "companion_memory",
+      target_id: null,
+      metadata: { kind: "all", item_id: "all", reason: "user_anonymized" },
+    },
+    {
+      actor_id: user.id,
+      action: "user_anonymized",
+      target_type: "profile",
+      target_id: user.id,
+      metadata: { messages_updated: rows.length },
+    },
+  ]);
 
   return NextResponse.json({ anonymized: true, display_name: ANONYMOUS_NAME, messages_updated: rows.length });
 }

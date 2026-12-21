@@ -103,6 +103,11 @@ export default function MePage() {
   const [myIssues, setMyIssues] = useState<MyIssue[]>([]);
   const [communityPosts, setCommunityPosts] = useState<CommunityDigest[]>([]);
   const [lowFreqOpen, setLowFreqOpen] = useState(false);
+  const [membershipBanner, setMembershipBanner] = useState<{
+    status: "joined" | "pending" | "none";
+    community_name?: string | null;
+    needs_community?: boolean;
+  } | null>(null);
   const [memory, setMemory] = useState<{
     items: Array<{ id: string; kind: string; label: string; value: string; source: string; source_ref?: string; removable: boolean }>;
     summary?: Record<string, unknown>;
@@ -197,6 +202,24 @@ export default function MePage() {
         if (active) setLoading(false);
       }
     })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/community/membership", { cache: "no-store" })
+      .then(async (response) => (response.ok ? await response.json() : null))
+      .then((payload) => {
+        if (!active || !payload) return;
+        setMembershipBanner({
+          status: payload.status === "joined" || payload.status === "pending" ? payload.status : "none",
+          community_name: typeof payload.community_name === "string" ? payload.community_name : null,
+          needs_community: Boolean(payload.needs_community),
+        });
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -420,6 +443,43 @@ export default function MePage() {
               </p>
             )}
 
+            {membershipBanner && (membershipBanner.status !== "joined" || membershipBanner.needs_community) && (
+              <section
+                data-testid="me-membership-banner"
+                className="mt-2 rounded-2xl border border-amber-200 bg-amber-50/70 p-3 text-xs leading-5 text-amber-950"
+              >
+                {membershipBanner.status === "pending" ? (
+                  <>
+                    <p className="font-semibold">你的加入申请正在候客厅等待审批</p>
+                    <p className="mt-0.5 text-[11px] text-amber-900/80">
+                      审批通过前不能进入社区大群、私聊成员或查看成员隐私；可以先到候客厅看公开议题、和小议互动、提交建议卡。
+                    </p>
+                    <Link
+                      href="/messages?c=community"
+                      className="mt-2 inline-flex rounded-full bg-teal-700 px-3 py-1.5 text-[11px] font-medium text-white"
+                    >
+                      去候客厅
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-semibold">
+                      {membershipBanner.needs_community ? "你还没有选择并加入小区" : "你已退出小区或尚未加入社区大群"}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-amber-900/80">
+                      可以先在消息页选择小区、用预登记信息快速加入，或提交加入申请等待审批；审批期间可进入候客厅。
+                    </p>
+                    <Link
+                      href="/messages"
+                      className="mt-2 inline-flex rounded-full bg-teal-700 px-3 py-1.5 text-[11px] font-medium text-white"
+                    >
+                      去选择 / 申请加入小区
+                    </Link>
+                  </>
+                )}
+              </section>
+            )}
+
             {/* 入口无界：个人页任意输入框，直接说人话，由总管家小议先路由 */}
             <section className="rounded-2xl border border-teal-100 bg-white p-3 shadow-sm" data-testid="me-agent-entry">
               <div className="flex items-center gap-2">
@@ -456,7 +516,7 @@ export default function MePage() {
                     <span className="rounded-full bg-white px-2 py-0.5 font-medium text-orange-800">{meReply.intentLabel}</span>
                     {meReply.communityName && <span>{meReply.communityName}</span>}
                     {meReply.contextLabel && <span>· 上下文：{meReply.contextLabel}</span>}
-                    <span>· {meReply.sourceLabel}</span>
+                    <span className="min-w-0 break-words">· {meReply.sourceLabel}</span>
                   </p>
                   <p className="mt-1.5 whitespace-pre-line break-words text-xs leading-5 text-stone-700">{meReply.text}</p>
                   {meReply.cards.map((card) => (

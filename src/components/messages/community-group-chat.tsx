@@ -6,6 +6,8 @@ import { dedupeMilestonesByKind } from "@/lib/group-stream";
 import type { ActionCard, AgentId } from "@/lib/agent-router";
 import { sourceLabel, type AgentReplyProvider, type AgentReplySource } from "@/lib/agent-source";
 import { isAssistantDirected } from "@/lib/intent-router";
+import { WaitingRoomPanel } from "@/components/messages/waiting-room-panel";
+import { WhitelistQuickJoinForm } from "@/components/messages/whitelist-quick-join";
 import { communityColdStartActions } from "@/lib/cold-start";
 
 interface GroupMessage {
@@ -563,11 +565,22 @@ export function CommunityGroupChat({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ body: message }),
       });
-      const payload = (await response.json()) as { message?: GroupMessage; error?: string; message_text?: string };
-      if (!response.ok || !payload.message) {
-        throw new Error(payload.error ?? "发送失败，请稍后再试");
+      const payload = (await response.json()) as {
+        message?: GroupMessage | string;
+        pending?: boolean;
+        error?: string;
+      };
+      if (response.status === 202 && payload.pending) {
+        setInput("");
+        setNotice(typeof payload.message === "string" ? payload.message : "内容已进入待审队列，审核通过后发布。");
+        return;
       }
-      setMessages((prev) => [...prev, payload.message!]);
+      if (!response.ok || !payload.message || typeof payload.message === "string") {
+        throw new Error(
+          typeof payload.message === "string" ? payload.message : (payload.error ?? "发送失败，请稍后再试")
+        );
+      }
+      setMessages((prev) => [...prev, payload.message as GroupMessage]);
       setInput("");
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : "发送失败，请稍后再试");
@@ -719,6 +732,9 @@ export function CommunityGroupChat({
           className={`min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-6 ${membership === "joined" ? "" : "hidden"}`}
           data-testid="community-stream"
         >
+          {membership === "joined" && (
+            <WaitingRoomPanel joined onChanged={() => setRefreshKey((key) => key + 1)} />
+          )}
           {timeline.length === 0 && agentThread.length === 0 && membership === "joined" && (
             <div
               data-testid="cold-start-community"
@@ -912,7 +928,7 @@ export function CommunityGroupChat({
                     {item.source && (
                       <p
                         data-testid="community-agent-source"
-                        className={`mt-1 text-[9px] ${item.source === "rule_fallback" ? "text-amber-700" : "text-stone-400"}`}
+                        className={`mt-1 break-words text-[9px] leading-4 ${item.source === "rule_fallback" ? "text-amber-700" : "text-stone-400"}`}
                       >
                         {sourceLabel(item.source, item.provider)}
                         {item.notice ? ` · ${item.notice}` : ""}
@@ -957,19 +973,9 @@ export function CommunityGroupChat({
           >
             <div className="mx-auto max-w-md space-y-2.5">
               {membership === "pending" ? (
-                <section
-                  data-testid="community-membership-pending"
-                  className="rounded-2xl border border-amber-200 bg-amber-50/60 p-3.5"
-                >
-                  <div className="flex items-center gap-2">
-                    <XiaoyiFace size={30} state="listening" />
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-900">待审批</span>
-                  </div>
-                  <h3 className="mt-2 text-sm font-semibold text-stone-800">申请已提交，等主持人通过</h3>
-                  <p className="mt-1 text-[11px] leading-5 text-stone-500">
-                    审批前你只能看公开公告，不能在大群发言、不能看成员列表，也不能发起私聊。
-                  </p>
-                </section>
+                <div data-testid="community-membership-pending">
+                  <WaitingRoomPanel onChanged={() => setRefreshKey((key) => key + 1)} />
+                </div>
               ) : membership === "none" ? (
                 <section
                   data-testid="community-membership-none"
@@ -1015,6 +1021,11 @@ export function CommunityGroupChat({
                       {gateNotice}
                     </p>
                   )}
+                  <WhitelistQuickJoinForm
+                    communityId={needsCommunity ? null : currentCommunityId}
+                    onChanged={() => setRefreshKey((key) => key + 1)}
+                    fallbackApply={needsCommunity ? undefined : applyJoin}
+                  />
                   {gateMode === "search" ? (
                     <div className="mt-2 space-y-1.5">
                       <input

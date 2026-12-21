@@ -3,6 +3,7 @@ import { isManagementRole } from "@/lib/roles";
 import { resolveDisplayName } from "@/lib/privacy";
 import { getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
 import { getCommunityMembership, listCommunityMembers } from "@/lib/server/community-membership";
+import { pickInviteCandidates } from "@/lib/issue-invite-list";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -26,6 +27,11 @@ export interface IssueInviteItem {
   to_id: string;
   to_name: string;
   created_at: string;
+}
+
+export interface IssueInviteMember {
+  id: string;
+  display_name: string;
 }
 
 interface InviteLog {
@@ -91,10 +97,16 @@ export async function getIssueInviteOverview(admin: Admin, issueId: string, user
   const { data: issue } = await admin.from("issues").select("id, title").eq("id", issueId).maybeSingle();
   if (!issue) return null;
   if (!allowed) {
-    return { can_invite: false, issue: { id: issue.id as string, title: (issue.title as string) ?? "议题" }, candidates: [], sent: [] };
+    return {
+      can_invite: false,
+      issue: { id: issue.id as string, title: (issue.title as string) ?? "议题" },
+      candidates: [],
+      sent: [],
+      members: [],
+    };
   }
   const communityId = await resolveIssueCommunityId(admin, issueId);
-  const [members, currentMembers, { data: inviteLogs }, { data: allResponses }] = await Promise.all([
+  const [communityMembers, currentMembers, { data: inviteLogs }, { data: allResponses }] = await Promise.all([
     listCommunityMembers(admin, communityId),
     issueMemberSet(admin, issueId),
     admin
@@ -116,15 +128,7 @@ export async function getIssueInviteOverview(admin: Admin, issueId: string, user
     const id = asText(((row.metadata ?? {}) as Record<string, unknown>).invite_id);
     if (id) responded.add(id);
   }
-  const candidates: IssueInviteCandidate[] = members
-    .filter((member) => member.id !== userId && !currentMembers.has(member.id))
-    .map((member) => ({
-      id: member.id,
-      display_name: member.display_name,
-      building: member.building,
-      role: member.role,
-      role_label: member.role_label,
-    }));
+  const seenSent = new Set<string>();
   const sent: IssueInviteItem[] = ((inviteLogs ?? []) as InviteLog[])
     .map((log) => {
       const meta = log.metadata ?? {};
@@ -139,12 +143,45 @@ export async function getIssueInviteOverview(admin: Admin, issueId: string, user
         created_at: log.created_at,
       };
     })
-    .filter((item) => item.to_id && !responded.has(item.id) && !currentMembers.has(item.to_id));
+    .filter((item) => {
+      if (!item.to_id) return false;
+      if (responded.has(item.id)) return false;
+      if (currentMembers.has(item.to_id)) return false;
+      if (seenSent.has(item.to_id)) return false;
+      seenSent.add(item.to_id);
+      return true;
+    });
+  const pendingInviteeIds = new Set(sent.map((item) => item.to_id));
+  const candidates: IssueInviteCandidate[] = pickInviteCandidates(communityMembers, {
+    currentMemberIds: currentMembers,
+    pendingInviteeIds,
+    excludeUserId: userId,
+  }).map((member) => ({
+    id: member.id,
+    display_name: member.display_name,
+    building: member.building,
+    role: member.role,
+    role_label: member.role_label,
+  }));
+
+  const currentMemberList = Array.from(currentMembers);
+  const { data: memberProfiles } =
+    currentMemberList.length > 0
+      ? await admin.from("profiles").select("id, display_name").in("id", currentMemberList)
+      : { data: [] as Array<{ id: string; display_name: string | null }> };
+  const memberNameMap = new Map(
+    (memberProfiles ?? []).map((row) => [row.id as string, (row.display_name as string | null) ?? "邻居"])
+  );
+  const issueMembers: IssueInviteMember[] = currentMemberList
+    .map((memberId) => ({ id: memberId, display_name: memberNameMap.get(memberId) ?? "邻居" }))
+    .sort((a, b) => a.display_name.localeCompare(b.display_name, "zh-CN"));
+
   return {
     can_invite: true,
     issue: { id: issue.id as string, title: (issue.title as string) ?? "议题" },
     candidates,
     sent,
+    members: issueMembers,
   };
 }
 
@@ -158,22 +195,33 @@ export async function createIssueInvites(
   const targets = Array.from(new Set(input.targetUserIds.filter((id) => /^[0-9a-fA-F-]{36}$/.test(id)))).slice(0, 30);
   if (targets.length === 0) return { ok: true, created: 0, skipped: 0 };
 
-  const [existingMembers, { data: profiles }, { data: pendingLogs }] = await Promise.all([
+  const [existingMembers, { data: profiles }, { data: pendingLogs }, { data: responseLogs }] = await Promise.all([
     issueMemberSet(admin, input.issueId),
     admin.from("profiles").select("id, display_name").in("id", targets),
     admin
       .from("audit_logs")
-      .select("metadata")
+      .select("id, metadata")
       .eq("action", ISSUE_INVITE_ACTION)
       .eq("target_type", "issue")
       .eq("target_id", input.issueId)
       .limit(300),
+    admin
+      .from("audit_logs")
+      .select("metadata")
+      .eq("action", ISSUE_INVITE_RESPONSE_ACTION)
+      .limit(1000),
   ]);
   const nameMap = new Map(
     (profiles ?? []).map((row) => [row.id as string, (row.display_name as string | null) ?? "邻居"])
   );
+  const respondedInviteIds = new Set<string>();
+  for (const row of responseLogs ?? []) {
+    const inviteId = asText(((row.metadata ?? {}) as Record<string, unknown>).invite_id);
+    if (inviteId) respondedInviteIds.add(inviteId);
+  }
   const alreadyInvited = new Set<string>();
   for (const row of pendingLogs ?? []) {
+    if (respondedInviteIds.has(row.id as string)) continue;
     const meta = (row.metadata ?? {}) as Record<string, unknown>;
     const toId = asText(meta.to_id);
     if (toId) alreadyInvited.add(toId);
@@ -182,7 +230,7 @@ export async function createIssueInvites(
   const rows: Array<Record<string, unknown>> = [];
   let skipped = 0;
   for (const targetId of targets) {
-    if (existingMembers.has(targetId) || alreadyInvited.has(targetId)) {
+    if (targetId === input.inviterId || existingMembers.has(targetId) || alreadyInvited.has(targetId)) {
       skipped += 1;
       continue;
     }

@@ -16,6 +16,7 @@ export type MasterIntent =
   | "mediation_script"
   | "silent_care"
   | "compliance_check"
+  | "switch_community"
   | "personal_whisper";
 
 export interface MasterRoute {
@@ -38,6 +39,7 @@ const INTENT_LABELS: Record<MasterIntent, string> = {
   mediation_script: "调解话术",
   silent_care: "沉默者关怀",
   compliance_check: "合规红线",
+  switch_community: "切换小区",
   personal_whisper: "议小伴私聊",
 };
 
@@ -50,6 +52,13 @@ export function detectMasterIntent(rawText: string): MasterIntent {
   const text = clean(rawText);
   if (!text) return "personal_whisper";
   if (/(搬离|搬走|搬出|迁出|退出小区|退小区|离开小区|要退群|搬去别的小区)/.test(text)) return "move_out";
+  if (
+    /(切换小区|切换社区|换小区|换社区|改小区|换个小区|换一个小区|切换.{0,12}(?:小区|社区)|切到.{0,12}(?:小区|社区)|换到.{0,12}(?:小区|社区)|回到.{0,12}(?:小区|社区))/.test(
+      text
+    )
+  ) {
+    return "switch_community";
+  }
   if (
     /(?:发起|新建|创建|建个|建一个|开个|开一个|提个|提一个|发成|发个)[^。！？]{0,8}议题/.test(text) ||
     /(?:发起议题|新建议题|建议题群|发起一个议题)/.test(text)
@@ -88,6 +97,7 @@ const SCENE_BY_INTENT: Record<MasterIntent, { resident: AgentScene; management: 
   mediation_script: { resident: "group_hosting", management: "console_silent" },
   silent_care: { resident: "personal_whisper", management: "console_silent" },
   compliance_check: { resident: "compliance_check", management: "console_redline" },
+  switch_community: { resident: "personal_template", management: "personal_template" },
   personal_whisper: { resident: "personal_whisper", management: "console_triage" },
 };
 
@@ -101,6 +111,7 @@ const AGENT_BY_INTENT: Record<MasterIntent, { resident: AgentId; management: Age
   mediation_script: { resident: "xiaoyi", management: "director" },
   silent_care: { resident: "companion", management: "director" },
   compliance_check: { resident: "compliance", management: "compliance" },
+  switch_community: { resident: "companion", management: "director" },
   personal_whisper: { resident: "companion", management: "director" },
 };
 
@@ -110,6 +121,7 @@ const CONFIRM_INTENTS = new Set<MasterIntent>([
   "fidelity_nudge",
   "mediation_script",
   "silent_care",
+  "switch_community",
 ]);
 
 export function routeMasterIntent(input: {
@@ -147,7 +159,7 @@ export function isAssistantDirected(rawText: string): boolean {
   if (!text) return false;
   if (/(@小议|@议见|小议|议见助手)/.test(text)) return true;
   if (/^(帮我|请帮|麻烦|请问|请小议|让小议|问小议|帮我处理|让小议接住)/.test(text)) return true;
-  if (/^(查一下|查查|看看判例|问判例|看判例|发起议题|新建议题|建个议题|我的履约|查履约|催办|调解话术|沉默者关怀|我要搬离|我想搬离)/.test(text)) {
+  if (/^(查一下|查查|看看判例|问判例|看判例|发起议题|新建议题|建个议题|我的履约|查履约|催办|调解话术|沉默者关怀|切换小区|切换社区|我要搬离|我想搬离)/.test(text)) {
     return true;
   }
   return detectMasterIntent(text) !== "personal_whisper";

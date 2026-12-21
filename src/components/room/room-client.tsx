@@ -4945,7 +4945,7 @@ export function RoomClient({
             </span>
             {masterReply?.communityName && <span>· {masterReply.communityName}</span>}
             {masterReply?.contextLabel && <span>· 上下文：{masterReply.contextLabel}</span>}
-            <span className="text-stone-400">· {masterReply?.sourceLabel ?? "模板"}</span>
+            <span className="min-w-0 break-words text-stone-400">· {masterReply?.sourceLabel ?? "模板"}</span>
           </div>
           <p className="mt-2 whitespace-pre-line break-words text-sm leading-6 text-stone-700">
             {masterBusy ? "小议正在看你这句话该怎么接…" : masterReply?.text}

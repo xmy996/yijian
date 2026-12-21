@@ -99,7 +99,8 @@ export function MobileTabBar() {
     },
     {
       key: "me",
-      href: loggedIn ? "/me" : "/login",
+      // 第七十五阶段：无论登录态是否加载完成，点“我的”都先到 /me；未登录会带 redirectTo=/me 去登录，避免误跳回消息页
+      href: "/me",
       label: "我的",
       icon: MeIcon,
       active: pathname === "/me" || (pathname.startsWith("/me/") && pathname !== "/me/companion"),

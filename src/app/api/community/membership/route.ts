@@ -151,6 +151,21 @@ export async function POST(request: Request) {
     });
   }
 
+  if (action === "cancel") {
+    const access = await getUserCommunityAccess(admin, user.id);
+    const targetCommunity =
+      typeof body.community_id === "string" && isCommunityId(body.community_id) ? body.community_id : access.communityId;
+    if (!targetCommunity) return NextResponse.json({ error: "NEEDS_COMMUNITY" }, { status: 400 });
+    await admin.from("audit_logs").insert({
+      actor_id: user.id,
+      action: "community_left",
+      target_type: "community",
+      target_id: null,
+      metadata: { community_id: targetCommunity, source: "user_cancelled_application", status: "cancelled" },
+    });
+    return NextResponse.json({ ok: true, status: "none", community_id: targetCommunity });
+  }
+
   if (action === "review") {
     const { data: profile } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();
     if (!isManagementRole(profile?.role as string | undefined)) {

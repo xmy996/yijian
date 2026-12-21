@@ -1,6 +1,6 @@
 # 议见 验收报告（第一阶段 + 第二阶段 + 第三阶段）
 
-- 执行时间：2026-12-07T15:11:33.327Z
+- 执行时间：2026-12-20T15:39:32.969Z
 - 数据库：PGlite（PostgreSQL 16 WASM）+ pgvector，加载 0001_init.sql → 0006_stage3_flow.sql
 
 ## 1. 状态转换矩阵（public.issue_stage_transitions）
@@ -61,20 +61,20 @@
 
 | 时间 | 操作者 | 动作 | from | to | kind | closure_type |
 |---|---|---|---|---|---|---|
-| 2026-12-07T15:11:34.808Z | 王主任（主持人） | stage_transition | DRAFT | FRAMING | advance | - |
-| 2026-12-07T15:11:34.816Z | 王主任（主持人） | stage_transition | FRAMING | POSITIONING | advance | - |
-| 2026-12-07T15:11:34.822Z | 王主任（主持人） | stage_transition | POSITIONING | PAUSED | pause | - |
-| 2026-12-07T15:11:34.833Z | 王主任（主持人） | stage_transition | PAUSED | POSITIONING | resume | - |
-| 2026-12-07T15:11:34.835Z | 王主任（主持人） | stage_transition | POSITIONING | HYBRIDIZING | advance | - |
-| 2026-12-07T15:11:34.838Z | 王主任（主持人） | stage_transition | HYBRIDIZING | CONSOLIDATING | advance | - |
-| 2026-12-07T15:11:34.840Z | 王主任（主持人） | stage_transition | CONSOLIDATING | CLOSED | close | closed_with_consensus |
-| 2026-12-07T15:11:34.846Z | 王主任（主持人） | stage_transition | DRAFT | FRAMING | advance | - |
-| 2026-12-07T15:11:34.848Z | 王主任（主持人） | stage_transition | FRAMING | PAUSED | pause | - |
-| 2026-12-07T15:11:34.850Z | 王主任（主持人） | stage_transition | PAUSED | FRAMING | resume | - |
-| 2026-12-07T15:11:34.852Z | 王主任（主持人） | stage_transition | FRAMING | POSITIONING | advance | - |
-| 2026-12-07T15:11:34.853Z | 王主任（主持人） | stage_transition | POSITIONING | HYBRIDIZING | advance | - |
-| 2026-12-07T15:11:34.854Z | 王主任（主持人） | stage_transition | HYBRIDIZING | CONSOLIDATING | advance | - |
-| 2026-12-07T15:11:34.857Z | 王主任（主持人） | stage_transition | CONSOLIDATING | CLOSED | close | closed_without_consensus |
+| 2026-12-20T15:39:39.444Z | 王主任（主持人） | stage_transition | DRAFT | FRAMING | advance | - |
+| 2026-12-20T15:39:39.493Z | 王主任（主持人） | stage_transition | FRAMING | POSITIONING | advance | - |
+| 2026-12-20T15:39:39.517Z | 王主任（主持人） | stage_transition | POSITIONING | PAUSED | pause | - |
+| 2026-12-20T15:39:39.580Z | 王主任（主持人） | stage_transition | PAUSED | POSITIONING | resume | - |
+| 2026-12-20T15:39:39.587Z | 王主任（主持人） | stage_transition | POSITIONING | HYBRIDIZING | advance | - |
+| 2026-12-20T15:39:39.597Z | 王主任（主持人） | stage_transition | HYBRIDIZING | CONSOLIDATING | advance | - |
+| 2026-12-20T15:39:39.608Z | 王主任（主持人） | stage_transition | CONSOLIDATING | CLOSED | close | closed_with_consensus |
+| 2026-12-20T15:39:39.642Z | 王主任（主持人） | stage_transition | DRAFT | FRAMING | advance | - |
+| 2026-12-20T15:39:39.661Z | 王主任（主持人） | stage_transition | FRAMING | PAUSED | pause | - |
+| 2026-12-20T15:39:39.693Z | 王主任（主持人） | stage_transition | PAUSED | FRAMING | resume | - |
+| 2026-12-20T15:39:39.719Z | 王主任（主持人） | stage_transition | FRAMING | POSITIONING | advance | - |
+| 2026-12-20T15:39:39.744Z | 王主任（主持人） | stage_transition | POSITIONING | HYBRIDIZING | advance | - |
+| 2026-12-20T15:39:39.761Z | 王主任（主持人） | stage_transition | HYBRIDIZING | CONSOLIDATING | advance | - |
+| 2026-12-20T15:39:39.793Z | 王主任（主持人） | stage_transition | CONSOLIDATING | CLOSED | close | closed_without_consensus |
 
   ✅ 每次阶段推进均留下审计记录（14 条）
   ✅ 审计记录包含 from / to / kind

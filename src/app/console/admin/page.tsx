@@ -28,6 +28,7 @@ import { SystemSettingsPanel } from "@/components/console/system-settings-panel"
 import { PointsMallPanel } from "@/components/console/points-mall-panel";
 import { GovernanceCommandCenter } from "@/components/console/governance-command-center";
 import { CoordinationPanel } from "@/components/console/coordination-panel";
+import { CommunityTrustPanel } from "@/components/console/community-trust-panel";
 
 const STAGE_LABEL: Record<string, string> = {
   DRAFT: "草稿",
@@ -954,6 +955,8 @@ export default function AdminConsolePage() {
         {exportNotice && (
           <p className="mt-3 rounded-lg bg-stone-100 px-3 py-2 text-xs text-stone-600">{exportNotice}</p>
         )}
+
+        <CommunityTrustPanel />
 
         <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-2xl border border-orange-100 bg-white/95 p-4 shadow-sm">
