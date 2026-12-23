@@ -197,7 +197,7 @@ export function CommunityGroupChat({
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [membersTotal, setMembersTotal] = useState(0);
   const [canBroadcast, setCanBroadcast] = useState(false);
-  const [membership, setMembership] = useState<"joined" | "pending" | "none" | "loading">("loading");
+  const [membership, setMembership] = useState<"joined" | "pending" | "none" | "loading" | "error">("loading");
   const [needsCommunity, setNeedsCommunity] = useState(false);
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [pendingRequests, setPendingRequests] = useState<PendingJoinRequest[]>([]);
@@ -252,10 +252,16 @@ export function CommunityGroupChat({
       if (community?.group?.community_id) setCurrentCommunityId(community.group.community_id as string);
       if (community?.user?.id) setUserId(community.user.id);
       setMessages((community?.messages ?? []) as GroupMessage[]);
-      const status = (community?.membership?.status as "joined" | "pending" | "none" | undefined) ?? "joined";
+      const rawStatus = community?.membership?.status;
+      const status: "joined" | "pending" | "none" | "error" =
+        rawStatus === "joined" || rawStatus === "pending" || rawStatus === "none"
+          ? rawStatus
+          : community
+            ? "none"
+            : "error";
       setMembership(status);
       setNeedsCommunity(Boolean(community?.membership?.needs_community || community?.group?.needs_community));
-      setMembersTotal(Number(community?.membership?.member_count) || 0);
+      setMembersTotal(community ? Number(community.membership?.member_count) || 0 : 0);
       setPosts((postsPayload?.posts ?? []) as CommunityPost[]);
       setIdeas((ideasPayload?.ideas ?? []) as IdeaItem[]);
       if (storyPayload) setStory(storyPayload as StoryPayload);
@@ -698,11 +704,15 @@ export function CommunityGroupChat({
               {groupName}
             </h2>
             <p className="truncate text-[10px] text-stone-400 md:text-[11px]">
-              {membership === "joined"
-                ? `微信群聊式消息流 · ${membersTotal} 位成员 · 日常交流/公告/互助 · @小议 可发起议题`
-                : membership === "pending"
-                  ? "加入申请待主持人审批 · 目前只能查看公开公告"
-                  : "未加入 · 目前只能查看公开公告，不能发言或私聊"}
+              {membership === "loading"
+                ? "正在确认成员身份…"
+                : membership === "error"
+                  ? "成员身份确认失败，请稍后刷新重试"
+                  : membership === "joined"
+                    ? `微信群聊式消息流 · ${membersTotal} 位成员 · 日常交流/公告/互助 · @小议 可发起议题`
+                    : membership === "pending"
+                      ? "加入申请待主持人审批 · 目前只能查看公开公告"
+                      : "未加入 · 目前只能查看公开公告，不能发言或私聊"}
             </p>
           </div>
           <span
@@ -715,7 +725,15 @@ export function CommunityGroupChat({
                   : "bg-stone-100 text-stone-600 ring-1 ring-stone-200"
             }`}
           >
-            {membership === "joined" ? "已加入" : membership === "pending" ? "待审批" : "未加入"}
+            {membership === "joined"
+              ? "已加入"
+              : membership === "pending"
+                ? "待审批"
+                : membership === "loading"
+                  ? "确认中"
+                  : membership === "error"
+                    ? "加载失败"
+                    : "未加入"}
           </span>
           <button
             type="button"
@@ -1088,8 +1106,24 @@ export function CommunityGroupChat({
                     </div>
                   )}
                 </section>
+              ) : membership === "loading" ? (
+                <p data-testid="community-membership-loading" className="text-center text-xs text-stone-400">
+                  正在确认成员身份…
+                </p>
               ) : (
-                <p className="text-center text-xs text-stone-400">正在确认成员身份…</p>
+                <div data-testid="community-membership-error" className="mx-auto max-w-xs text-center">
+                  <p className="text-xs text-rose-600">成员身份确认失败，请检查网络后再试。</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMembership("loading");
+                      setRefreshKey((key) => key + 1);
+                    }}
+                    className="mt-2 rounded-full border border-orange-200 bg-white px-3 py-1 text-[11px] text-orange-800 hover:bg-orange-50"
+                  >
+                    重新加载
+                  </button>
+                </div>
               )}
 
               {posts.length > 0 && (

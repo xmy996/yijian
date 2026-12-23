@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CommunityTimeline } from "@/components/console/community-timeline";
 import {
-  formatDays,
   formatRate,
   TIMELINE_TAG_META,
   type EffectivenessData,
@@ -34,9 +33,7 @@ export default function ConsoleReportPage() {
     };
   }, []);
 
-  const period = data
-    ? `${new Date(data.generated_at).getFullYear()} 年 ${new Date(data.generated_at).getMonth() + 1} 月`
-    : "";
+  const period = data ? "累计（全部历史）" : "";
 
   return (
     <>
@@ -74,14 +71,21 @@ export default function ConsoleReportPage() {
                 <h1 className="mt-2 text-2xl font-bold text-stone-800">
                   《{data.community_name}议事工作汇报》
                 </h1>
-                <p className="mt-1 text-xs text-black/50">汇报周期：{period} · 生成时间：{new Date(data.generated_at).toLocaleString("zh-CN")}</p>
+                <p data-testid="stats-scope" className="mt-1 text-xs text-black/50">
+                  {data.scope_label ?? `统计范围：${data.community_name} · ${period}`} · 生成时间：
+                  {new Date(data.generated_at).toLocaleString("zh-CN")}
+                </p>
               </header>
 
               <section className="mt-5">
                 <h2 className="text-sm font-semibold text-stone-700">一、数据概览</h2>
                 <div className="mt-3 grid grid-cols-4 gap-3">
                   <MetricCard label="累计解决议题" value={String(data.metrics.closed_total)} unit={`/ ${data.metrics.total_issues}`} />
-                  <MetricCard label="平均解决周期" value={formatDays(data.metrics.avg_cycle_days)} unit="天" />
+                  <MetricCard
+                    label="平均解决周期"
+                    value={data.metrics.avg_cycle_days == null ? "暂无数据" : String(data.metrics.avg_cycle_days)}
+                    unit={data.metrics.avg_cycle_days == null ? "" : "天"}
+                  />
                   <MetricCard label="共识达成率" value={formatRate(data.metrics.consensus_rate)} unit="" />
                   <MetricCard label="进行中议题" value={String(data.metrics.active_issues)} unit="" />
                 </div>

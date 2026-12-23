@@ -5,6 +5,13 @@ import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
 import { AgentActionCard } from "@/components/agent/action-card";
 import type { ActionCard } from "@/lib/agent-router";
+import { AGENT_PROFILES } from "@/lib/agent-router";
+import {
+  agentEntryEnabled,
+  callAgentEntry,
+  toLegacyReply,
+  type LegacyEntryMeta,
+} from "@/lib/agent-entry-client";
 import { sourceLabel, type AgentReplySource } from "@/lib/agent-source";
 import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
 
@@ -12,6 +19,7 @@ interface ThreadItem {
   id: string;
   role: "user" | "assistant";
   text: string;
+  agent?: ActionCard["agent"];
   cards?: ActionCard[];
   suggestions?: string[];
   source?: AgentReplySource;
@@ -19,6 +27,8 @@ interface ThreadItem {
   notice?: string | null;
   retryable?: boolean;
   retryText?: string;
+  meta?: LegacyEntryMeta & { source: "rule" | "ai"; latencyMs?: number };
+  clarifyQuestion?: string | null;
   routing?: {
     intent_label?: string;
     community_name?: string | null;
@@ -26,6 +36,19 @@ interface ThreadItem {
     source_label?: string;
   };
 }
+
+function entryMetaLabel(agent: string | undefined, meta: NonNullable<ThreadItem["meta"]>): string {
+  const name = AGENT_PROFILES[(agent ?? "director") as keyof typeof AGENT_PROFILES]?.name ?? "主任智能体";
+  const route = meta.source === "rule" ? "规则路由" : `模型判定 ${meta.confidence.toFixed(2)}`;
+  const latency = typeof meta.latencyMs === "number" ? ` · ${meta.latencyMs}ms` : "";
+  return `${name} · ${route}${latency}`;
+}
+
+function suggestionStrings(suggestions: Array<string | { question: string; options: string[] }>): string[] {
+  return suggestions.flatMap((item) => (typeof item === "string" ? [item] : item.options));
+}
+
+const CONSOLE_THREAD_KEY = "yijian.console.thread.v1";
 
 const STAGE_LABEL: Record<string, string> = {
   DRAFT: "发起",
@@ -74,6 +97,7 @@ export default function ConsoleHomePage() {
   const [cardsLoading, setCardsLoading] = useState(true);
   const [communityEmpty, setCommunityEmpty] = useState(false);
   const [thread, setThread] = useState<ThreadItem[]>([]);
+  const [threadHydrated, setThreadHydrated] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [cardBusy, setCardBusy] = useState<string | null>(null);
@@ -86,6 +110,7 @@ export default function ConsoleHomePage() {
   const [recentIssues, setRecentIssues] = useState<
     Array<{ id: string; title: string; current_stage?: string | null; updated_at?: string | null }>
   >([]);
+  const [recentIssuesLoading, setRecentIssuesLoading] = useState(true);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -161,7 +186,10 @@ export default function ConsoleHomePage() {
             .slice(0, 3)
         );
       })
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => {
+        if (active) setRecentIssuesLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -192,6 +220,39 @@ export default function ConsoleHomePage() {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [thread, busy]);
 
+  // 刷新后恢复本次会话的主任台对话（仅当前标签页）
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(CONSOLE_THREAD_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          const restored = parsed.filter(
+            (item): item is ThreadItem =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              typeof (item as ThreadItem).id === "string" &&
+              ((item as ThreadItem).role === "user" || (item as ThreadItem).role === "assistant") &&
+              typeof (item as ThreadItem).text === "string"
+          );
+          if (restored.length > 0) setThread(restored.slice(-60));
+        }
+      }
+    } catch {
+      // 忽略存储异常
+    }
+    setThreadHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!threadHydrated) return;
+    try {
+      window.sessionStorage.setItem(CONSOLE_THREAD_KEY, JSON.stringify(thread.slice(-60)));
+    } catch {
+      // 忽略存储配额/隐私模式异常
+    }
+  }, [thread, threadHydrated]);
+
   async function send(text: string) {
     const message = text.trim();
     if (!message || busy) return;
@@ -200,6 +261,29 @@ export default function ConsoleHomePage() {
     setNotice(null);
     setThread((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: message }]);
     try {
+      if (agentEntryEnabled()) {
+        const startedAt = Date.now();
+        const entry = await callAgentEntry({ surface: "management", source: "console", text: message });
+        const latencyMs = Date.now() - startedAt;
+        if (entry) {
+          const legacy = toLegacyReply(entry);
+          setThread((prev) => [
+            ...prev,
+            {
+              id: `a-${Date.now()}`,
+              role: "assistant",
+              agent: legacy.agent,
+              text: legacy.text,
+              cards: legacy.cards,
+              suggestions: suggestionStrings(legacy.suggestions),
+              clarifyQuestion: entry.clarify?.question ?? null,
+              meta: { ...legacy.meta, source: legacy.source, latencyMs },
+              retryText: message,
+            },
+          ]);
+          return;
+        }
+      }
       const response = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -381,6 +465,9 @@ export default function ConsoleHomePage() {
               <h1 className="text-lg font-bold text-stone-900 md:text-xl">主任台</h1>
             </div>
             <p className="text-[11px] text-stone-500">T1 主任台助手 · 一句话吩咐 · 今日只突出最优先 1 张行动卡 · 动作必须经你确认</p>
+            <p data-testid="stats-scope" className="mt-0.5 text-[10px] text-stone-400">
+              统计范围：{communityGate?.community_name ?? "当前小区"} · 累计（全部历史）
+            </p>
           </div>
           <Link
             href="/console/dashboard"
@@ -515,6 +602,9 @@ export default function ConsoleHomePage() {
                   )}
                   {item.suggestions && item.suggestions.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {item.clarifyQuestion && (
+                        <p className="w-full text-[11px] leading-4 text-stone-500">{item.clarifyQuestion}</p>
+                      )}
                       {item.suggestions.map((suggestion) => (
                         <button
                           key={suggestion}
@@ -526,6 +616,15 @@ export default function ConsoleHomePage() {
                         </button>
                       ))}
                     </div>
+                  )}
+                  {item.role === "assistant" && item.meta && (
+                    <p
+                      data-testid="director-entry-meta"
+                      title={item.meta.steps.map((step) => step.summary).join("\n")}
+                      className="mt-1 text-[11px] text-black/40"
+                    >
+                      {entryMetaLabel(item.agent, item.meta)}
+                    </p>
                   )}
                 </div>
               </div>
@@ -629,7 +728,14 @@ export default function ConsoleHomePage() {
               看全部议题 →
             </Link>
           </div>
-          {recentIssues.length === 0 ? (
+          {recentIssuesLoading ? (
+            <p
+              data-testid="director-recent-loading"
+              className="mt-2 rounded-xl bg-stone-50 px-2.5 py-2 text-[11px] text-stone-400"
+            >
+              正在加载最近动态…
+            </p>
+          ) : recentIssues.length === 0 ? (
             <p className="mt-2 rounded-xl bg-stone-50 px-2.5 py-2 text-[11px] text-stone-400">最近还没有议题动态。</p>
           ) : (
             <ul className="mt-2 space-y-1.5">

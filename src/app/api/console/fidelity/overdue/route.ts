@@ -39,6 +39,7 @@ export async function GET() {
     overdue.slice(0, 10).map(async (row) => {
       const nudge = await generateFidelityNudge(admin, {
         communityId,
+        issueId: row.issue_id,
         issueTitle: row.issue_title,
         description: row.description,
         daysOverdue: row.days_overdue,

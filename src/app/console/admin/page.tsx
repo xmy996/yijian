@@ -1263,7 +1263,10 @@ export default function AdminConsolePage() {
               <p className="text-[11px] tracking-[0.24em] text-teal-200">COMMUNITY HEALTH</p>
               <h2 className="mt-2 text-2xl font-semibold">社区健康驾驶舱</h2>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-teal-50/85">
-                {cockpit?.community_name ?? communityNameState ?? "本社区"} · 近 28 天真实发言统计。
+                <span data-testid="stats-scope">
+                  {cockpit?.scope_label ?? `统计范围：${cockpit?.community_name ?? communityNameState ?? "本社区"} · 累计（全部历史）`}
+                </span>
+                ；发言热力与词频为近 28 天真实发言。
                 每一格、每一根柱都能追溯到原话，可以直接截图作为向街道办申请资源与经费的依据。
               </p>
               <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -1641,6 +1644,9 @@ export default function AdminConsolePage() {
                 <p className="mt-1 text-xs text-black/50">
                   给居委会主任看的一页数据：{effectiveness?.community_name ?? "当前社区"}议事工作的真实汇总。
                 </p>
+                <p data-testid="stats-scope" className="mt-1 text-[11px] text-black/45">
+                  {effectiveness?.scope_label ?? `统计范围：${effectiveness?.community_name ?? "当前社区"} · 累计（全部历史）`}
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -1964,7 +1970,7 @@ export default function AdminConsolePage() {
                 <div>
                   <h3 className="text-sm font-medium text-stone-900">生成社区治理战报长图</h3>
                   <p className="mt-1 text-xs leading-5 text-stone-600">
-                    把本月讨论的议题、达成的共识、办结的实事排成一张长图，底部带本社区二维码。
+                    把累计讨论的议题、达成的共识、办结的实事排成一张长图，底部带本社区二维码。
                     生成后可长按保存，发到业主群和朋友圈。
                   </p>
                 </div>

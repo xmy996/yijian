@@ -163,7 +163,39 @@ export function overdueLabel(level: ReturnType<typeof overdueLevel>): string {
   }
 }
 
-/** 用催办话术：先共情再提期限，不给对方难堪 */
+export const UNTITLED_ISSUE_TITLE = "未命名议题";
+export const FALLBACK_ISSUE_TITLE = "本议题";
+
+/** 议题标题归一化：空值或占位“未命名议题”视为无标题 */
+export function normalizeIssueTitle(title: string | null | undefined): string {
+  const value = (title ?? "").replace(/\s+/g, " ").trim();
+  if (!value || value === UNTITLED_ISSUE_TITLE) return "";
+  return value;
+}
+
+/** 议题最近一条消息摘要（默认 ≤20 字） */
+export function issueMessageSummary(body: string | null | undefined, maxLength = 20): string {
+  const value = (body ?? "").replace(/\s+/g, " ").trim();
+  if (!value) return "";
+  const chars = Array.from(value);
+  if (chars.length <= maxLength) return value;
+  return `${chars.slice(0, maxLength).join("")}…`;
+}
+
+/** 展示用议题标题：issues.title → 最近消息摘要 → “本议题” */
+export function resolveIssueDisplayTitle(input: {
+  title?: string | null;
+  latestMessage?: string | null;
+  maxSummary?: number;
+}): string {
+  const title = normalizeIssueTitle(input.title);
+  if (title) return title;
+  const summary = issueMessageSummary(input.latestMessage, input.maxSummary ?? 20);
+  if (summary) return summary;
+  return FALLBACK_ISSUE_TITLE;
+}
+
+/** 用催办话术：先共情再提期限，不给对方难堪；绝不引用“未命名议题” */
 export function buildFidelityNudge(params: {
   issueTitle: string;
   description: string;
@@ -171,7 +203,8 @@ export function buildFidelityNudge(params: {
   assigneeLabel?: string | null;
   lastContactHint?: string | null;
 }): string {
-  const { issueTitle, description, daysOverdue, assigneeLabel, lastContactHint } = params;
+  const { description, daysOverdue, assigneeLabel, lastContactHint } = params;
+  const issueTitle = resolveIssueDisplayTitle({ title: params.issueTitle });
   const who = assigneeLabel ?? "相关邻居";
   const when = lastContactHint
     ? `上次联系距今约${lastContactHint}。`

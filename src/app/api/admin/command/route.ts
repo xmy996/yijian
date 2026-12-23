@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isManagementRole } from "@/lib/roles";
-import { getUserCommunity, getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
+import { getUserCommunity } from "@/lib/server/community-store";
+import { getCommunityStats } from "@/lib/server/community-stats";
 import { communityName } from "@/lib/community";
 import { detectCrossCommunityRequest, routeMasterIntent } from "@/lib/intent-router";
 import { sourceLabel } from "@/lib/agent-source";
@@ -24,16 +25,9 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 async function loadBriefing(admin: ReturnType<typeof createAdminClient>, communityId: string): Promise<GovernanceBriefing> {
-  const { data: issueRows } = await admin
-    .from("issues")
-    .select("id, title, current_stage, created_at, closed_at, closure_type")
-    .order("created_at", { ascending: false })
-    .limit(600);
-  const map = await getIssueCommunityMap(admin, (issueRows ?? []).map((row) => row.id as string));
-  const issues = (issueRows ?? []).filter(
-    (row) => resolveIssueCommunity(row.id as string, map) === communityId
-  );
-  const issueIds = issues.map((row) => row.id as string);
+  const canonical = await getCommunityStats(admin, communityId);
+  const issues = canonical.issues;
+  const issueIds = issues.map((row) => row.id);
 
   const monthStart = new Date();
   monthStart.setDate(1);
@@ -108,12 +102,6 @@ async function loadBriefing(admin: ReturnType<typeof createAdminClient>, communi
   }
   const pendingRedemptions = Array.from(redemptionState.values()).filter((state) => state === "pending").length;
 
-  const closedIssues = issues.filter((row) => row.current_stage === "CLOSED");
-  const monthClosed = closedIssues.filter(
-    (row) => row.closed_at && new Date(row.closed_at as string).getTime() >= monthStart.getTime()
-  );
-  const monthConsensus = monthClosed.filter((row) => row.closure_type === "closed_with_consensus").length;
-  const monthRate = monthClosed.length > 0 ? Math.round((monthConsensus / monthClosed.length) * 100) : 0;
   const monthMessages = (messageRows ?? []).filter(
     (row) => new Date(row.created_at as string).getTime() >= monthStart.getTime()
   ).length;
@@ -121,16 +109,17 @@ async function loadBriefing(admin: ReturnType<typeof createAdminClient>, communi
   const radar = await loadCareRadar(admin, communityId);
 
   return {
-    community_name: communityName(communityId),
-    active_issues: issues.filter((row) => ACTIVE_STAGES.includes(row.current_stage as string)).length,
+    community_name: canonical.community_name,
+    scope_label: canonical.scope_label,
+    active_issues: canonical.active_issues,
     dying_issues: dying,
     pending_kb: pendingKb ?? 0,
     pending_redemptions: pendingRedemptions,
     pending_reviews: (consensusRows ?? []).length,
     care_count: radar.summary.total,
-    closed_consensus: closedIssues.filter((row) => row.closure_type === "closed_with_consensus").length,
-    closed_total: closedIssues.length,
-    month_consensus_rate: monthRate,
+    closed_consensus: canonical.closed_with_consensus,
+    closed_total: canonical.closed_total,
+    month_consensus_rate: canonical.consensus_rate == null ? 0 : Math.round(canonical.consensus_rate * 100),
     month_messages: monthMessages,
     pending_tasks: pendingTasks ?? 0,
   };

@@ -6,7 +6,9 @@ import {
   type ActionCardEvidence,
 } from "@/lib/agent-router";
 import { loadFidelityLedger, loadOverdueTasks } from "@/lib/server/fidelity-store";
-import { summarizeLedger, overdueLevel, overdueLabel, buildFidelityNudge } from "@/lib/fidelity-ledger";
+import { summarizeLedger, overdueLevel, overdueLabel, buildFidelityNudge, FALLBACK_ISSUE_TITLE } from "@/lib/fidelity-ledger";
+import { resolveFidelityIssueTitle } from "@/lib/server/fidelity-nudge";
+import { recordOverdueFlow } from "@/lib/server/handoff-flow";
 import { listPrecedents } from "@/lib/server/precedent-store";
 import { getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
 import { getLifecycleState, LIFECYCLE_LABEL } from "@/lib/issue-lifecycle";
@@ -226,11 +228,18 @@ export async function loadDirectorCards(admin: Admin, communityId: string | null
     loadSilentIssues(admin, communityId),
   ]);
 
-  for (const row of overdue.slice(0, 5)) {
+  const overdueTop = overdue.slice(0, 5);
+  const overdueTitles = await Promise.all(
+    overdueTop.map((row) =>
+      resolveFidelityIssueTitle(admin, { issueId: row.issue_id, issueTitle: row.issue_title })
+    )
+  );
+  for (const [index, row] of overdueTop.entries()) {
     const level = overdueLevel(row.days_overdue);
     const label = overdueLabel(level);
+    const issueTitle = overdueTitles[index] ?? FALLBACK_ISSUE_TITLE;
     const draft = buildFidelityNudge({
-      issueTitle: row.issue_title,
+      issueTitle,
       description: row.description,
       daysOverdue: row.days_overdue,
       assigneeLabel: row.assignee_label,
@@ -242,8 +251,8 @@ export async function loadDirectorCards(admin: Admin, communityId: string | null
         kind: "nudge",
         tone: "urgent",
         title: `逾期 ${row.days_overdue} 天 · ${row.description || "承诺项"}`,
-        detail: `议题「${row.issue_title}」的承诺项已逾期（${label}）。催办话术已起草，确认后才会以小议身份发出。`,
-        basis: `履约台账：议题「${row.issue_title}」的承诺项「${row.description || "承诺项"}」已逾期 ${row.days_overdue} 天`,
+        detail: `议题「${issueTitle}」的承诺项已逾期（${label}）。催办话术已起草，确认后才会以小议身份发出。`,
+        basis: `履约台账：议题「${issueTitle}」的承诺项「${row.description || "承诺项"}」已逾期 ${row.days_overdue} 天`,
         requires_confirmation: true,
         confirm_label: "确认发送催办",
         primary: {
@@ -258,10 +267,22 @@ export async function loadDirectorCards(admin: Admin, communityId: string | null
           label,
           days_overdue: row.days_overdue,
           assignee_label: row.assignee_label,
-          issue_title: row.issue_title,
+          issue_title: issueTitle,
         },
       })
     );
+    if (cid && row.issue_id) {
+      await recordOverdueFlow(admin, {
+        communityId: cid,
+        issueId: row.issue_id,
+        taskId: row.id,
+        description: row.description || "承诺项",
+        daysOverdue: row.days_overdue,
+        issueTitle,
+        nudgeBody: draft,
+        source: "fidelity",
+      });
+    }
   }
 
   // 2) 静默议题：小议温和提醒（确认卡）

@@ -73,7 +73,7 @@ export function measureWarReport(ctx: CanvasRenderingContext2D, model: WarReport
   y += 34; // 小标题
   setFont(ctx, 12, 400, SANS);
   const contentWidth = WAR_WIDTH - WAR_PADDING * 2 - 8;
-  const factLines = model.facts.length > 0 ? model.facts : ["本月暂无已办结事项，欢迎发起第一个议题。"];
+  const factLines = model.facts.length > 0 ? model.facts : ["累计暂无已办结事项，欢迎发起第一个议题。"];
   for (const fact of factLines) y += wrap(ctx, `· ${fact}`, contentWidth).length * 19 + 6;
   y += 24; // 间距
   y += 108; // 二维码块
@@ -151,12 +151,12 @@ export function drawWarReport(
   let y = cardTop + 84 + 34;
   setFont(ctx, 13, 700);
   ctx.fillStyle = COLORS.ink;
-  ctx.fillText("本月办的实事", WAR_PADDING, y - 10);
+  ctx.fillText("累计办的实事", WAR_PADDING, y - 10);
   ctx.fillStyle = COLORS.line;
   ctx.fillRect(WAR_PADDING, y - 4, contentWidth, 1);
   y += 16;
 
-  const facts = model.facts.length > 0 ? model.facts : ["本月暂无已办结事项，欢迎发起第一个议题。"];
+  const facts = model.facts.length > 0 ? model.facts : ["累计暂无已办结事项，欢迎发起第一个议题。"];
   setFont(ctx, 12, 400, SANS);
   for (const fact of facts) {
     const lines = wrap(ctx, `· ${fact}`, contentWidth - 8);

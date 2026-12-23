@@ -5,6 +5,7 @@ import Link from "next/link";
 
 interface HandoverPayload {
   community_name: string;
+  scope_label?: string;
   generated_at: string;
   generated_by: string;
   summary: {
@@ -80,6 +81,9 @@ export default function HandoverPage() {
                 <h1 className="mt-2 text-2xl font-bold text-stone-900">《新主任避坑指南》</h1>
                 <p className="mt-1 text-sm text-stone-600">
                   {data.community_name} · 基于 {data.summary.total_issues} 个真实议题自动生成
+                </p>
+                <p data-testid="stats-scope" className="mt-1 text-[10px] text-stone-400">
+                  {data.scope_label ?? `统计范围：${data.community_name} · 累计（全部历史）`}
                 </p>
                 <p className="mt-2 text-[10px] text-stone-400">
                   生成时间 {new Date(data.generated_at).toLocaleString("zh-CN")} · 生成人 {data.generated_by}

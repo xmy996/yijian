@@ -32,6 +32,9 @@ interface MessageRow {
   created_at: string;
 }
 
+const CACHE_TTL_MS = 30_000;
+const conversationsCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
+
 function laterOf(a: string | null | undefined, b: string | null | undefined): string | null {
   if (!a) return b ?? null;
   if (!b) return a;
@@ -80,9 +83,19 @@ export async function GET() {
     });
   }
   const communityId = access.communityId;
-  const cname = await resolveCommunityName(admin, communityId);
+  const cacheKey = `${user.id}:${communityId}`;
+  const cached = conversationsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return NextResponse.json(cached.payload);
+  }
 
-  const [{ data: memberRows }, { data: groupLogs }, { data: directLogs }] = await Promise.all([
+  const [
+    cname,
+    { data: memberRows },
+    { data: groupLogs },
+    { data: directLogs },
+  ] = await Promise.all([
+    resolveCommunityName(admin, communityId),
     admin.from("issue_members").select("issue_id").eq("user_id", user.id).limit(300),
     admin
       .from("audit_logs")
@@ -101,9 +114,10 @@ export async function GET() {
   const issueIds = [...new Set((memberRows ?? []).map((row) => row.issue_id as string))];
   let issueRows: IssueRow[] = [];
   const lastByIssue = new Map<string, MessageRow>();
+  let communityMap = new Map<string, string>();
 
   if (issueIds.length > 0) {
-    const [{ data: issues }, { data: messages }] = await Promise.all([
+    const [{ data: issues }, { data: messages }, map] = await Promise.all([
       admin
         .from("issues")
         .select("id, title, template_type, current_stage, updated_at, created_at")
@@ -115,15 +129,16 @@ export async function GET() {
         .in("issue_id", issueIds)
         .order("created_at", { ascending: false })
         .limit(800),
+      getIssueCommunityMap(admin, issueIds),
     ]);
     issueRows = (issues ?? []) as IssueRow[];
+    communityMap = map;
     for (const row of (messages ?? []) as MessageRow[]) {
       if (!lastByIssue.has(row.issue_id)) lastByIssue.set(row.issue_id, row);
     }
   }
 
   // 多社区隔离：只保留当前社区的议题会话
-  const communityMap = await getIssueCommunityMap(admin, issueRows.map((row) => row.id));
   const scopedIssues = issueRows.filter(
     (row) => resolveIssueCommunity(row.id, communityMap) === communityId
   );
@@ -237,9 +252,11 @@ export async function GET() {
     ...issueConversations,
   ];
 
-  return NextResponse.json({
+  const payload = {
     community: { id: communityId, name: cname, group_name: `${cname}大群` },
     conversations,
     generated_at: new Date().toISOString(),
-  });
+  };
+  conversationsCache.set(cacheKey, { payload, expiresAt: Date.now() + CACHE_TTL_MS });
+  return NextResponse.json(payload);
 }

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { communityName } from "@/lib/community";
-import { getIssueCommunityMap, getUserCommunity, resolveIssueCommunity } from "@/lib/server/community-store";
+import { getUserCommunity } from "@/lib/server/community-store";
+import { getCommunityStats } from "@/lib/server/community-stats";
 import type { EffectivenessData, ParticipantStat, TimelineItem, TimelineTag } from "@/lib/effectiveness";
 import { analyzeCommunitySentiment, type SentimentMessage } from "@/lib/sentiment";
 import { buildUndercurrentRadar } from "@/lib/undercurrent";
@@ -41,39 +41,19 @@ export async function GET() {
   }
 
   const communityId = await getUserCommunity(admin, user.id);
+  const canonical = await getCommunityStats(admin, communityId);
+  const communityIssues = canonical.issues;
+  const issueIds = communityIssues.map((issue) => issue.id);
 
-  const { data: issueRows, error: issueError } = await admin
-    .from("issues")
-    .select("id, title, description, template_type, current_stage, closure_type, closed_at, created_at, updated_at")
-    .order("updated_at", { ascending: false });
-  if (issueError) return NextResponse.json({ error: issueError.message }, { status: 500 });
-
-  const allIssueRows = issueRows ?? [];
-  const issueCommunityMap = await getIssueCommunityMap(
-    admin,
-    allIssueRows.map((row) => row.id as string)
-  );
-  const communityIssues = allIssueRows.filter(
-    (issue) => resolveIssueCommunity(issue.id as string, issueCommunityMap) === communityId
-  );
-  const issueIds = communityIssues.map((issue) => issue.id as string);
-
-  // 指标
-  const closed = communityIssues.filter((issue) => issue.current_stage === "CLOSED");
-  const withConsensus = closed.filter((issue) => issue.closure_type === "closed_with_consensus");
-  const withoutConsensus = closed.filter((issue) => issue.closure_type === "closed_without_consensus");
-  const cycleValues = closed
-    .map((issue) => cycleDays(issue.created_at as string, issue.closed_at as string | null))
-    .filter((value): value is number => value != null);
-
+  // 指标：统一口径（当前小区 · 累计）
   const metrics = {
-    total_issues: communityIssues.length,
-    active_issues: communityIssues.filter((issue) => issue.current_stage !== "CLOSED").length,
-    closed_total: closed.length,
-    closed_with_consensus: withConsensus.length,
-    closed_without_consensus: withoutConsensus.length,
-    consensus_rate: closed.length > 0 ? withConsensus.length / closed.length : null,
-    avg_cycle_days: cycleValues.length > 0 ? Math.round(cycleValues.reduce((a, b) => a + b, 0) / cycleValues.length) : null,
+    total_issues: canonical.total_issues,
+    active_issues: canonical.active_issues,
+    closed_total: canonical.closed_total,
+    closed_with_consensus: canonical.closed_with_consensus,
+    closed_without_consensus: canonical.closed_without_consensus,
+    consensus_rate: canonical.consensus_rate,
+    avg_cycle_days: canonical.avg_cycle_days,
   };
 
   // 参与度
@@ -289,7 +269,8 @@ export async function GET() {
 
   const data: EffectivenessData = {
     community_id: communityId,
-    community_name: communityName(communityId),
+    community_name: canonical.community_name,
+    scope_label: canonical.scope_label,
     generated_at: new Date().toISOString(),
     metrics,
     participation: {

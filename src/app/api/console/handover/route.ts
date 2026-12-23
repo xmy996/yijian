@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isManagementRole } from "@/lib/roles";
-import { getUserCommunity, getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
-import { communityName } from "@/lib/community";
+import { getUserCommunity } from "@/lib/server/community-store";
+import { getCommunityStats } from "@/lib/server/community-stats";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -39,18 +39,10 @@ export async function GET() {
     );
   }
 
-  const { data: issueRows } = await admin
-    .from("issues")
-    .select("id, title, description, template_type, current_stage, closure_type, closed_at, created_at")
-    .order("created_at", { ascending: false })
-    .limit(500);
-
-  const map = await getIssueCommunityMap(admin, (issueRows ?? []).map((row) => row.id as string));
-  const issues = (issueRows ?? []).filter(
-    (row) => resolveIssueCommunity(row.id as string, map) === communityId
-  );
-  const issueIds = issues.map((row) => row.id as string);
-  const titleOf = new Map(issues.map((row) => [row.id as string, (row.title as string) ?? "未命名议题"]));
+  const canonical = await getCommunityStats(admin, communityId);
+  const issues = canonical.issues;
+  const issueIds = issues.map((row) => row.id);
+  const titleOf = new Map(issues.map((row) => [row.id, row.title || "未命名议题"]));
 
   const [{ data: memberRows }, { data: cardRows }, { data: pauseRows }, { data: taskRows }, { data: consensusRows }, { count: pendingKb }] =
     await Promise.all([
@@ -161,10 +153,7 @@ export async function GET() {
     due_date: (row.due_date as string | null) ?? null,
   }));
 
-  const activeIssues = issues.filter((row) => ACTIVE_STAGES.includes(row.current_stage as string));
-  const closedConsensus = issues.filter(
-    (row) => row.current_stage === "CLOSED" && row.closure_type === "closed_with_consensus"
-  );
+  const activeIssues = issues.filter((row) => ACTIVE_STAGES.includes(row.current_stage));
 
   const pitfalls: string[] = [];
   for (const person of keyPeople.slice(0, 3)) pitfalls.push(`${person.name}：${person.note}`);
@@ -178,13 +167,14 @@ export async function GET() {
   if ((pendingKb ?? 0) > 0) pitfalls.push(`知识库有 ${pendingKb} 条待审核，交接前清掉，别把半成品留给下一任。`);
 
   return NextResponse.json({
-    community_name: communityName(communityId),
+    community_name: canonical.community_name,
+    scope_label: canonical.scope_label,
     generated_at: new Date().toISOString(),
     generated_by: (profile?.display_name as string) ?? "居委会",
     summary: {
-      total_issues: issues.length,
-      active_issues: activeIssues.length,
-      closed_consensus: closedConsensus.length,
+      total_issues: canonical.total_issues,
+      active_issues: canonical.active_issues,
+      closed_consensus: canonical.closed_with_consensus,
       pending_kb: pendingKb ?? 0,
       pending_reviews: (consensusRows ?? []).length,
       unfinished_tasks: (taskRows ?? []).length,

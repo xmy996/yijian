@@ -46,6 +46,7 @@ export interface CommandReply {
 
 export interface GovernanceBriefing {
   community_name: string;
+  scope_label?: string;
   active_issues: number;
   dying_issues: Array<{ id: string; title: string; hours: number }>;
   pending_kb: number;

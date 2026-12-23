@@ -189,6 +189,7 @@ export function buildConsensusFunnel(stages: Array<string | null | undefined>): 
 
 export interface CockpitData {
   community_name: string;
+  scope_label?: string;
   generated_at: string;
   topics: TopicShare[];
   heatmap: EmotionHeatmap;

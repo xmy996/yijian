@@ -18,15 +18,20 @@ interface BuildingEntry {
 
 interface DashboardPayload {
   community_name: string;
+  scope_label?: string;
   generated_at: string;
   empty?: boolean;
   stats: {
+    total_issues?: number;
     active_issues: number;
+    closed_total?: number;
+    closed_with_consensus?: number;
+    total_messages?: number;
     month_messages: number;
     today_messages?: number;
     month_closed?: number;
     month_consensus?: number;
-    consensus_rate: number;
+    consensus_rate: number | null;
     silent_issues: number;
   };
   hot_issues?: Array<{ id: string; title: string; stage?: string; building?: string; heat?: number }>;
@@ -112,6 +117,7 @@ function suggestionForBuilding(entry: BuildingEntry): string {
  */
 export default function InsightDashboardPage() {
   const [data, setData] = useState<DashboardPayload | null>(null);
+  const [loading, setLoading] = useState(true);
   const [agentCards, setAgentCards] = useState<ActionCard[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [communityGate, setCommunityGate] = useState<string | null>(null);
@@ -149,6 +155,8 @@ export default function InsightDashboardPage() {
         setBroadcast((prev) => prev || payload.broadcast_seed || "");
       } catch (reason) {
         if (active) setError(reason instanceof Error ? reason.message : "值班屏数据加载失败");
+      } finally {
+        if (active) setLoading(false);
       }
     }
     void load();
@@ -315,12 +323,14 @@ export default function InsightDashboardPage() {
 
   const stats = data?.stats;
   const activeIssues = stats?.active_issues ?? 0;
-  const monthMessages = stats?.month_messages ?? 0;
+  const totalMessages = stats?.total_messages ?? stats?.month_messages ?? 0;
   const silentIssues = stats?.silent_issues ?? 0;
   const rawRate = stats?.consensus_rate;
   const consensusRate = rawRate == null ? "—" : `${Math.round(rawRate > 1 ? rawRate : rawRate * 100)}%`;
-  const monthClosed = stats?.month_closed ?? 0;
-  const monthConsensus = stats?.month_consensus ?? 0;
+  const closedTotal = stats?.closed_total ?? stats?.month_closed ?? 0;
+  const closedConsensus = stats?.closed_with_consensus ?? stats?.month_consensus ?? 0;
+  const totalIssues = stats?.total_issues ?? closedTotal + activeIssues;
+  const scopeLabel = data?.scope_label ?? `统计范围：${data?.community_name ?? "当前小区"} · 累计（全部历史）`;
 
   const dutyMetrics = [
     {
@@ -351,24 +361,24 @@ export default function InsightDashboardPage() {
 
   const reportMetrics = [
     {
-      label: "本月共识率",
+      label: "累计共识率",
       value: consensusRate,
       unit: "",
-      note: `本月达成 ${monthConsensus} 项共识`,
+      note: `累计达成 ${closedConsensus} 项共识`,
       testId: "dashboard-metric-consensus",
       tone: "text-emerald-300",
     },
     {
-      label: "本月结案",
-      value: monthClosed,
+      label: "累计结案",
+      value: closedTotal,
       unit: "项",
-      note: "已形成谈拢卡并确认",
+      note: `共 ${totalIssues} 个议题 · 已形成谈拢卡并确认`,
       testId: "dashboard-metric-closed",
       tone: "text-white",
     },
     {
-      label: "本月发言",
-      value: monthMessages,
+      label: "累计发言",
+      value: totalMessages,
       unit: "条",
       note: `覆盖 ${buildings.filter((item) => item.status !== "idle").length} 栋楼议题`,
       testId: "dashboard-metric-messages",
@@ -384,7 +394,7 @@ export default function InsightDashboardPage() {
     },
   ];
 
-  const governanceSummary = `本期共推进 ${activeIssues} 个议题，已结案 ${monthClosed} 项、达成共识 ${monthConsensus} 项，共识率 ${consensusRate}；${abnormalBuildings.length > 0 ? `${abnormalBuildings.length} 栋楼仍有静默风险，已安排跟进` : "全部楼栋保持活跃"}。`;
+  const governanceSummary = `累计共 ${totalIssues} 个议题，推进中 ${activeIssues} 个，已结案 ${closedTotal} 项、达成共识 ${closedConsensus} 项，共识率 ${consensusRate}；${abnormalBuildings.length > 0 ? `${abnormalBuildings.length} 栋楼仍有静默风险，已安排跟进` : "全部楼栋保持活跃"}。`;
 
   const renderBuildingList = (list: BuildingEntry[]) => (
     <div className="mt-2 space-y-1.5">
@@ -520,6 +530,9 @@ export default function InsightDashboardPage() {
           <h1 className="truncate text-lg font-semibold tracking-wide md:text-xl">
             {data?.community_name ?? "议见"} · {mode === "duty" ? "值班模式" : "汇报模式"}
           </h1>
+          <p data-testid="stats-scope" className="mt-0.5 text-[10px] text-white/40">
+            {scopeLabel}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-full border border-white/10 bg-white/[0.04] p-0.5" role="tablist" aria-label="大屏模式">
@@ -600,7 +613,14 @@ export default function InsightDashboardPage() {
         </section>
       )}
 
-      {mode === "duty" ? (
+      {loading && !data ? (
+        <section
+          data-testid="dashboard-loading"
+          className="mx-3 mt-4 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-6 text-center text-xs text-white/60 md:mx-5"
+        >
+          正在加载本小区值班与汇报数据…
+        </section>
+      ) : mode === "duty" ? (
         <div data-testid="dashboard-duty-board">
           {/* 值班模式：只保留 3 个“哪里需要人”的指标 */}
           <section data-testid="dashboard-metrics" className="grid grid-cols-3 gap-2 px-3 md:gap-3 md:px-5">
@@ -717,7 +737,7 @@ export default function InsightDashboardPage() {
 
             <section data-testid="dashboard-report-milestones" className="min-w-0 space-y-4">
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
-                <h2 className="text-sm font-semibold text-white">月度大事记</h2>
+                <h2 className="text-sm font-semibold text-white">近期大事记</h2>
                 <div className="mt-2 space-y-2.5">
                   {latestEvents.slice(0, 5).map((event) => (
                     <article key={event.id} data-testid="dashboard-event" className="border-l border-white/15 pl-2.5">

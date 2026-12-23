@@ -43,6 +43,7 @@ export interface TimelineItem {
 export interface EffectivenessData {
   community_id: string;
   community_name: string;
+  scope_label?: string;
   generated_at: string;
   metrics: EffectivenessMetrics;
   participation: EffectivenessParticipation;

@@ -1,10 +1,51 @@
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { chatConfigured, chatJsonDetailed } from "@/lib/llm";
-import { buildFidelityNudge } from "@/lib/fidelity-ledger";
+import {
+  buildFidelityNudge,
+  FALLBACK_ISSUE_TITLE,
+  issueMessageSummary,
+  normalizeIssueTitle,
+} from "@/lib/fidelity-ledger";
 import { resolveCommunityName } from "@/lib/server/community-store";
 import { failureNotice, providerFromOutcome, type AgentReplyProvider, type AgentReplySource } from "@/lib/agent-source";
 
 type Admin = ReturnType<typeof createAdminClient>;
+
+/**
+ * 催办话术的议题标题兜底：
+ * 传入标题为空 / “未命名议题” / 找不到议题时，依次取 issues.title、
+ * 议题最近一条消息摘要（≤20 字），最后兜底“本议题”。
+ */
+export async function resolveFidelityIssueTitle(
+  admin: Admin,
+  input: { issueId?: string | null; issueTitle?: string | null }
+): Promise<string> {
+  const direct = normalizeIssueTitle(input.issueTitle);
+  if (direct) return direct;
+  if (!input.issueId) return FALLBACK_ISSUE_TITLE;
+  try {
+    const { data: issue } = await admin
+      .from("issues")
+      .select("title")
+      .eq("id", input.issueId)
+      .maybeSingle();
+    const dbTitle = normalizeIssueTitle((issue?.title as string | null | undefined) ?? null);
+    if (dbTitle) return dbTitle;
+    const { data: messages } = await admin
+      .from("room_messages")
+      .select("body")
+      .eq("issue_id", input.issueId)
+      .order("created_at", { ascending: false })
+      .limit(8);
+    for (const row of (messages ?? []) as Array<{ body?: string | null }>) {
+      const summary = issueMessageSummary(row.body, 20);
+      if (summary) return summary;
+    }
+  } catch {
+    // 查询失败时走兜底标题，不影响催办主流程
+  }
+  return FALLBACK_ISSUE_TITLE;
+}
 
 export interface GeneratedNudge {
   text: string;
@@ -23,15 +64,19 @@ export async function generateFidelityNudge(
   admin: Admin,
   input: {
     communityId: string;
+    issueId?: string | null;
     issueTitle: string;
     description: string;
     daysOverdue: number;
     assigneeLabel: string | null;
   }
 ): Promise<GeneratedNudge> {
-  const communityName = await resolveCommunityName(admin, input.communityId);
+  const [communityName, issueTitle] = await Promise.all([
+    resolveCommunityName(admin, input.communityId),
+    resolveFidelityIssueTitle(admin, { issueId: input.issueId, issueTitle: input.issueTitle }),
+  ]);
   const fallback = buildFidelityNudge({
-    issueTitle: input.issueTitle,
+    issueTitle,
     description: input.description,
     daysOverdue: input.daysOverdue,
     assigneeLabel: input.assigneeLabel,
@@ -46,7 +91,7 @@ export async function generateFidelityNudge(
   ].join("\n");
   const userPrompt = [
     `当前社区：${communityName}`,
-    `涉及议题：${input.issueTitle}`,
+    `涉及议题：${issueTitle}`,
     `承诺事项：${input.description || "承诺项"}`,
     `已逾期天数：${input.daysOverdue} 天`,
     `承担方：${input.assigneeLabel || "相关方"}`,

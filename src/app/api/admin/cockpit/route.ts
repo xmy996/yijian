@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { communityName } from "@/lib/community";
-import { getUserCommunity, getIssueCommunityMap, resolveIssueCommunity } from "@/lib/server/community-store";
+import { getUserCommunity } from "@/lib/server/community-store";
+import { getCommunityStats } from "@/lib/server/community-stats";
 import { analyzeTopics, buildConsensusFunnel, buildEmotionHeatmap, type CockpitData } from "@/lib/cockpit";
 import { countWords } from "@/lib/sentiment";
 
@@ -23,17 +23,9 @@ export async function GET() {
   }
 
   const communityId = await getUserCommunity(admin, user.id);
-  const { data: issueRows, error: issueError } = await admin
-    .from("issues")
-    .select("id, title, current_stage, closure_type, created_at")
-    .order("updated_at", { ascending: false })
-    .limit(500);
-  if (issueError) return NextResponse.json({ error: issueError.message }, { status: 500 });
-
-  const rows = issueRows ?? [];
-  const communityMap = await getIssueCommunityMap(admin, rows.map((row) => row.id as string));
-  const issues = rows.filter((row) => resolveIssueCommunity(row.id as string, communityMap) === communityId);
-  const issueIds = issues.map((row) => row.id as string);
+  const canonical = await getCommunityStats(admin, communityId);
+  const issues = canonical.issues;
+  const issueIds = issues.map((row) => row.id);
 
   const since = new Date(Date.now() - LOOKBACK_DAYS * 86400000).toISOString();
   let messageRows: Array<{ body: string | null; created_at: string }> = [];
@@ -64,20 +56,17 @@ export async function GET() {
     ...monthMessages.map((row) => row.body),
   ]);
 
-  const closedWithConsensus = issues.filter(
-    (row) => row.current_stage === "CLOSED" && row.closure_type === "closed_with_consensus"
-  ).length;
-
   const data: CockpitData = {
-    community_name: communityName(communityId),
+    community_name: canonical.community_name,
+    scope_label: canonical.scope_label,
     generated_at: now.toISOString(),
     topics,
     heatmap: buildEmotionHeatmap(messageRows, now, 28),
-    funnel: buildConsensusFunnel(issues.map((row) => row.current_stage as string)),
+    funnel: buildConsensusFunnel(issues.map((row) => row.current_stage)),
     summary: {
-      total_issues: issues.length,
-      active_issues: issues.filter((row) => row.current_stage !== "CLOSED").length,
-      closed_with_consensus: closedWithConsensus,
+      total_issues: canonical.total_issues,
+      active_issues: canonical.active_issues,
+      closed_with_consensus: canonical.closed_with_consensus,
       month_messages: monthMessages.length,
       month_extreme_words: monthExtreme,
     },

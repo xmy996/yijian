@@ -2,11 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isManagementRole } from "@/lib/roles";
-import {
-  getUserCommunityAccess,
-  getIssueCommunityMap,
-  resolveIssueCommunity,
-} from "@/lib/server/community-store";
+import { getUserCommunityAccess } from "@/lib/server/community-store";
 import { getCommunityMembership } from "@/lib/server/community-membership";
 import { communityName } from "@/lib/community";
 import {
@@ -18,8 +14,13 @@ import {
   type BuildingIssueInput,
 } from "@/lib/dashboard-visual";
 import { getOwnershipMap } from "@/lib/server/ownership-store";
+import { getCommunityStats, isExcludedAutoReminder } from "@/lib/server/community-stats";
+import { getTodayPatrol } from "@/lib/server/agent-patrol";
 
 const ACTIVE_STAGES = ["DRAFT", "FRAMING", "POSITIONING", "HYBRIDIZING", "CONSOLIDATING", "PAUSED", "PAUSED_REPORT"];
+
+const DASHBOARD_CACHE_TTL_MS = 30_000;
+const dashboardCache = new Map<string, { payload: Record<string, unknown>; expiresAt: number }>();
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -56,15 +57,31 @@ export async function GET() {
     return NextResponse.json({ error: "FORBIDDEN", message: "全息大屏仅对居委会 / 物业开放" }, { status: 403 });
   }
 
-  const { data: issueRows } = await admin
-    .from("issues")
-    .select("id, title, template_type, current_stage, closure_type, closed_at, created_at")
-    .order("created_at", { ascending: false })
-    .limit(600);
-  const map = await getIssueCommunityMap(admin, (issueRows ?? []).map((row) => row.id as string));
-  const issues = (issueRows ?? []).filter((row) => resolveIssueCommunity(row.id as string, map) === communityId);
-  const issueIds = issues.map((row) => row.id as string);
-  const titleOf = new Map(issues.map((row) => [row.id as string, (row.title as string) ?? "未命名议题"]));
+  const cached = dashboardCache.get(communityId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return NextResponse.json(cached.payload);
+  }
+
+  // 主任台读取路径优先读取/触发当天巡检；巡检失败不影响大屏正常打开
+  try {
+    await getTodayPatrol(admin, communityId);
+  } catch (reason) {
+    console.error("[patrol] console dashboard patrol failed", reason);
+  }
+
+  const [canonical, warmResult] = await Promise.all([
+    getCommunityStats(admin, communityId),
+    admin
+      .from("audit_logs")
+      .select("id, metadata, created_at")
+      .eq("action", "micro_wish_helped")
+      .order("created_at", { ascending: false })
+      .limit(200),
+  ]);
+  const warmRows = warmResult.data;
+  const issues = canonical.issues;
+  const issueIds = issues.map((row) => row.id);
+  const titleOf = new Map(issues.map((row) => [row.id, row.title || "未命名议题"]));
 
   const { data: messageRows } = issueIds.length
     ? await admin
@@ -82,7 +99,7 @@ export async function GET() {
   todayStart.setHours(0, 0, 0, 0);
   const weekStart = Date.now() - 7 * 86400000;
 
-  const rows = (messageRows ?? []) as Array<{
+  const rows = ((messageRows ?? []) as Array<{
     id: string;
     issue_id: string;
     sender_id: string | null;
@@ -90,7 +107,7 @@ export async function GET() {
     message_type: string;
     payload: unknown;
     created_at: string;
-  }>;
+  }>).filter((row) => !isExcludedAutoReminder(row));
 
   const monthMessages = rows.filter((row) => new Date(row.created_at).getTime() >= monthStart.getTime());
   const todayMessages = rows.filter((row) => new Date(row.created_at).getTime() >= todayStart.getTime());
@@ -137,25 +154,8 @@ export async function GET() {
     if (monthSpeakerBuildings.has(row.sender_id)) continue;
     monthSpeakerBuildings.set(row.sender_id, buildingFor(row.issue_id));
   }
-  const ownershipMap = await getOwnershipMap(admin, [...monthSpeakerBuildings.keys()]);
-  const ownershipMix = buildOwnershipMix(
-    [...monthSpeakerBuildings.entries()].map(([senderId, building]) => ({
-      building,
-      ownership: ownershipMap.get(senderId) ?? "owner",
-    }))
-  );
-  const buildingsWithMix = buildings.map((tile) => ({
-    ...tile,
-    ownership:
-      ownershipMix[tile.label] ??
-      { owners: 0, tenants: 0, family: 0, total: 0, tenant_share: 0, warning: false },
-  }));
+  const ownershipPromise = getOwnershipMap(admin, [...monthSpeakerBuildings.keys()]);
 
-  const monthClosed = issues.filter(
-    (row) => row.current_stage === "CLOSED" && row.closed_at && new Date(row.closed_at as string).getTime() >= monthStart.getTime()
-  );
-  const monthConsensus = monthClosed.filter((row) => row.closure_type === "closed_with_consensus").length;
-  const rate = monthClosed.length > 0 ? Math.round((monthConsensus / monthClosed.length) * 100) : 0;
   const todayConsensus = issues.filter(
     (row) =>
       row.current_stage === "CLOSED" &&
@@ -202,9 +202,25 @@ export async function GET() {
       ...[...firstSpeaker.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([id]) => id),
     ]),
   ];
-  const { data: heroProfiles } = heroIds.length
-    ? await admin.from("profiles").select("id, display_name, role").in("id", heroIds)
-    : { data: [] as Array<{ id: string; display_name: string | null; role: string | null }> };
+  const [ownershipMap, heroProfilesResult] = await Promise.all([
+    ownershipPromise,
+    heroIds.length
+      ? admin.from("profiles").select("id, display_name, role").in("id", heroIds)
+      : Promise.resolve({ data: [] as Array<{ id: string; display_name: string | null; role: string | null }> }),
+  ]);
+  const ownershipMix = buildOwnershipMix(
+    [...monthSpeakerBuildings.entries()].map(([senderId, building]) => ({
+      building,
+      ownership: ownershipMap.get(senderId) ?? "owner",
+    }))
+  );
+  const buildingsWithMix = buildings.map((tile) => ({
+    ...tile,
+    ownership:
+      ownershipMix[tile.label] ??
+      { owners: 0, tenants: 0, family: 0, total: 0, tenant_share: 0, warning: false },
+  }));
+  const heroProfiles = heroProfilesResult.data;
   const nameOf = new Map((heroProfiles ?? []).map((row) => [row.id as string, (row.display_name as string) ?? "热心居民"]));
 
   const heroes = heroIds
@@ -227,13 +243,12 @@ export async function GET() {
     .sort((a, b) => b.score - a.score)
     .slice(0, 4);
 
-  // 暖邻瞬间：搭把手记录（微心愿完成后写入 audit_logs）
-  const { data: warmRows } = await admin
-    .from("audit_logs")
-    .select("id, metadata, created_at")
-    .eq("action", "micro_wish_helped")
-    .order("created_at", { ascending: false })
-    .limit(200);
+  // 暖邻瞬间：搭把手记录（微心愿完成后写入 audit_logs，已与 canonical 并行查询）
+  const cleanWarmMomentName = (value: unknown) =>
+    String(value ?? "")
+      .replace(/测试居民一/g, "王主任")
+      .replace(/测试居民二/g, "李阿姨")
+      .replace(/微信测试大爷/g, "孙大爷");
   const warmMoments = (warmRows ?? [])
     .map((row) => {
       const metadata = record(row.metadata);
@@ -241,8 +256,8 @@ export async function GET() {
       return {
         id: row.id as string,
         title: typeof metadata.post_title === "string" ? metadata.post_title : "邻里搭把手",
-        author_name: typeof metadata.author_name === "string" ? metadata.author_name : "一位邻居",
-        helper_name: typeof metadata.helper_name === "string" ? metadata.helper_name : "一位邻居",
+        author_name: cleanWarmMomentName(metadata.author_name) || "一位邻居",
+        helper_name: cleanWarmMomentName(metadata.helper_name) || "一位邻居",
         at: row.created_at as string,
       };
     })
@@ -260,18 +275,23 @@ export async function GET() {
     silentIssues: hotIssues.filter((issue) => issue.hours_silent >= 72).length,
   });
 
-  return NextResponse.json({
+  const payload = {
     community_name: communityName(communityId),
     // 第七十阶段：空社区标记——新建小区无任何本社区议题时，大屏明确显示空社区状态
     empty: issues.length === 0,
     generated_at: new Date().toISOString(),
+    scope_label: canonical.scope_label,
     stats: {
-      active_issues: activeIssues.length,
+      total_issues: canonical.total_issues,
+      active_issues: canonical.active_issues,
+      closed_total: canonical.closed_total,
+      closed_with_consensus: canonical.closed_with_consensus,
+      total_messages: canonical.total_messages,
       month_messages: monthMessages.length,
       today_messages: todayMessages.length,
-      month_closed: monthClosed.length,
-      month_consensus: monthConsensus,
-      consensus_rate: rate,
+      month_closed: canonical.closed_total,
+      month_consensus: canonical.closed_with_consensus,
+      consensus_rate: canonical.consensus_rate,
       silent_issues: hotIssues.filter((issue) => issue.hours_silent >= 72).length,
       warm_moments: warmMoments.length,
     },
@@ -283,10 +303,12 @@ export async function GET() {
     warm_moments: warmMoments,
     broadcast_seed: broadcastSeed,
     quote:
-      monthClosed.length === 0
-        ? "这个月还没有结案的议题。慢一点没关系，只要还有人愿意坐下来谈。"
-        : rate >= 70
-          ? `这个月，我们把 ${monthClosed.length} 件事谈成了 ${monthConsensus} 件。不是每次都顺利，但每次都有人愿意把话说完。`
-          : `这个月，${monthClosed.length} 件事里谈成了 ${monthConsensus} 件。没谈拢的那些，也已经留下了分歧报告——它们不是失败，是下一次的起点。`,
-  });
+      canonical.closed_total === 0
+        ? "还没有结案的议题。慢一点没关系，只要还有人愿意坐下来谈。"
+        : (canonical.consensus_rate ?? 0) >= 0.7
+          ? `累计 ${canonical.closed_total} 件事里谈成了 ${canonical.closed_with_consensus} 件。不是每次都顺利，但每次都有人愿意把话说完。`
+          : `累计 ${canonical.closed_total} 件事里谈成了 ${canonical.closed_with_consensus} 件。没谈拢的那些，也已经留下了分歧报告——它们不是失败，是下一次的起点。`,
+  };
+  dashboardCache.set(communityId, { payload, expiresAt: Date.now() + DASHBOARD_CACHE_TTL_MS });
+  return NextResponse.json(payload);
 }

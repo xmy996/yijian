@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
+import { AgentTraceTimeline } from "@/components/agent-trace-timeline";
 import { formatFileSize } from "@/lib/attachments";
 
 /** 右栏附件库条目：由议见厅消息流中的附件消息汇总而来 */
@@ -89,6 +90,7 @@ export function RoomRightRail({
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [bridgeNote, setBridgeNote] = useState<string | null>(null);
+  const [traceOpen, setTraceOpen] = useState(false);
 
   async function generateBridge() {
     if (bridgeBusy) return;
@@ -275,6 +277,24 @@ export function RoomRightRail({
                       </li>
                     ))}
                   </ul>
+                )}
+              </section>
+
+              <section data-testid="right-rail-trace">
+                <button
+                  type="button"
+                  data-testid="room-trace-toggle"
+                  onClick={() => setTraceOpen((value) => !value)}
+                  className="flex w-full items-center justify-between text-left"
+                  aria-expanded={traceOpen}
+                >
+                  <h3 className="text-[11px] font-medium text-gray-400">协同轨迹</h3>
+                  <span className="text-[10px] text-gray-400">{traceOpen ? "收起 ▲" : "展开 ▼"}</span>
+                </button>
+                {traceOpen && (
+                  <div className="mt-2">
+                    <AgentTraceTimeline issueId={issueId} />
+                  </div>
                 )}
               </section>
 

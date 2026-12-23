@@ -23,6 +23,7 @@ import {
   loadResidentCards,
 } from "@/lib/server/agent-feed";
 import { buildWechatReply } from "@/lib/wechat-embed";
+import { getTodayPatrol } from "@/lib/server/agent-patrol";
 import { chatConfigured, chatJsonDetailed } from "@/lib/llm";
 import { contextPrefix, type CompanionContext } from "@/lib/companion-context";
 import { issueBelongsToCommunity, loadCommunityIssues } from "@/lib/server/community-scope";
@@ -197,14 +198,25 @@ export async function GET(request: Request) {
 
   const communityId = access.communityId ?? "";
   const communityIssues = access.communityId ? await loadCommunityIssues(admin, access.communityId) : [];
-  const cards: ActionCard[] =
-    side === "management"
-      ? access.communityId
-        ? await loadDirectorCards(admin, access.communityId)
-        : []
-      : access.communityId
-        ? await loadResidentCards(admin, user.id, access.communityId)
-        : [];
+  let cards: ActionCard[] = [];
+  if (side === "management") {
+    if (access.communityId) {
+      // 主任台读取路径优先读取/触发当天巡检；巡检失败回退现有 loadDirectorCards，页面不报错
+      try {
+        await getTodayPatrol(admin, access.communityId);
+      } catch (reason) {
+        console.error("[patrol] management cards patrol failed", reason);
+      }
+      try {
+        cards = await loadDirectorCards(admin, access.communityId);
+      } catch (reason) {
+        console.error("[patrol] management cards fallback failed", reason);
+        cards = [];
+      }
+    }
+  } else if (access.communityId) {
+    cards = await loadResidentCards(admin, user.id, access.communityId);
+  }
 
   // 服务端 schema 校验后才上屏
   return NextResponse.json({

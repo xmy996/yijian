@@ -19,6 +19,7 @@ import { getIssueBudgets } from "@/lib/server/resource-store";
 import { listProcurementQuotes, listProcurementRequests } from "@/lib/server/procurement-store";
 import { syncRedlinePrecedent } from "@/lib/server/precedent-store";
 import { runRedlineRelay } from "@/lib/server/redline-relay";
+import { recordRedlineBlockedFlow } from "@/lib/server/handoff-flow";
 
 interface MinorityOpinion {
   opinion?: string;
@@ -192,6 +193,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   });
   if (redline.blocked) {
     const signature = findingsSignature(redline.findings);
+    await recordRedlineBlockedFlow(admin, {
+      communityId: context.communityId,
+      issueId: id,
+      codes: redline.findings.map((item) => item.code),
+      signature,
+    });
     const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
     const { data: prior } = await admin
       .from("audit_logs")

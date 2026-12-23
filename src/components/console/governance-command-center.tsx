@@ -166,9 +166,14 @@ export function GovernanceCommandCenter({
             </div>
           </div>
           {payload && (
-            <span className="rounded-full bg-white/80 px-3 py-1 text-[10px] text-stone-500 ring-1 ring-stone-200">
-              {payload.briefing.community_name} · {payload.display_name}
-            </span>
+            <div className="flex flex-col items-end gap-1">
+              <span className="rounded-full bg-white/80 px-3 py-1 text-[10px] text-stone-500 ring-1 ring-stone-200">
+                {payload.briefing.community_name} · {payload.display_name}
+              </span>
+              <span data-testid="stats-scope" className="text-[10px] text-stone-400">
+                {payload.briefing.scope_label ?? `统计范围：${payload.briefing.community_name} · 累计（全部历史）`}
+              </span>
+            </div>
           )}
         </div>
 

@@ -196,7 +196,7 @@ export function IssueContextPanel({
       </section>
 
       <section className="rounded-xl bg-stone-50 px-2.5 py-2" data-testid="issue-stage-tasks">
-        <p className="text-[10px] tracking-wide text-stone-400">本阶段任务</p>
+        <p className="text-[10px] tracking-wide text-stone-400">本步任务</p>
         <p className="mt-0.5 text-xs font-semibold text-stone-800">{stageLabel}</p>
         <p className="mt-1 text-[11px] leading-5 text-stone-500">{hint}</p>
         {stageTasks.length > 0 && (

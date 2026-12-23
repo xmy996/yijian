@@ -27,6 +27,7 @@ import { RoomRightRail, type RoomAttachmentItem } from "@/components/room/room-r
 import { XiaoyiFace, XiaoyiMascot, type MascotMood, type MascotState } from "@/components/room/xiaoyi-mascot";
 import { Confetti } from "@/components/confetti";
 import { heatFromBodies } from "@/lib/sentiment";
+import { dedupeOnBehalfMessages } from "@/lib/room-dedupe";
 import { useCompanionName } from "@/lib/companion-name";
 import { PositionCompanionWizard } from "@/components/room/position-companion-wizard";
 import { CompanionTextareaGuide } from "@/components/companion-textarea-guide";
@@ -516,6 +517,7 @@ export function RoomClient({
 
   // 第三十二阶段：从已加载消息实时推导火药味 → 驱动小议表情与议见厅氛围色
   const heat = useMemo(() => heatFromBodies(messages.map((item) => item.body)), [messages]);
+  const visibleMessages = useMemo(() => dedupeOnBehalfMessages(messages), [messages]);
   const celebrating = Boolean(
     issue && issue.current_stage === "CLOSED" && (issue as { closure_type?: string }).closure_type === "closed_with_consensus"
   );
@@ -823,7 +825,7 @@ export function RoomClient({
     const { support, oppose, abstain, deep } = stanceTally;
     const total = support + oppose + abstain + deep;
     if (total === 0) return "当前还没有人表态。建议：先说说你的想法。";
-    return `当前有 ${total} 人表态。建议：先看看大家的底线。`;
+    return `当前有 ${total} 条表态。建议：先看看大家的底线。`;
   }, [stanceTally]);
 
   // 第五十一阶段：当前用户自己的进度，用于标题栏「我的状态」与阶段任务卡
@@ -3127,7 +3129,7 @@ export function RoomClient({
                 </span>
                 <span className="min-w-0 flex-1 truncate">{member.display_name}</span>
                 {member.stage_done && (
-                  <span className="shrink-0 text-[11px] text-emerald-600" title="已完成本阶段任务">
+                  <span className="shrink-0 text-[11px] text-emerald-600" title="已完成本步任务">
                     ✅
                   </span>
                 )}
@@ -3521,7 +3523,7 @@ export function RoomClient({
           className="mt-4 rounded-2xl bg-gray-50 p-3"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-gray-700">快速表态</span>
+            <span className="text-xs font-semibold text-gray-700">立场卡 · 快速表态</span>
             {stanceStats && (
               <span className="ml-auto text-[11px] text-gray-400">
                 快 {stanceStats.quick} · 深 {stanceStats.deep}
@@ -3820,7 +3822,7 @@ export function RoomClient({
             为保证手机流畅，首屏只展示最近 100 条；更多内容请点上方“查看历史消息”。
           </p>
         )}
-        {messages.filter((message) => {
+        {visibleMessages.filter((message) => {
           const payload = (message.payload ?? {}) as Record<string, unknown>;
           if (payload.kind === "xiaoyi_card") return false;
           if (message.message_type === "proposal_bundle") return false;
@@ -3877,7 +3879,7 @@ export function RoomClient({
             )}
           </div>
         )}
-        {messages.map((message) => {
+        {visibleMessages.map((message) => {
           const payload = (message.payload ?? {}) as Record<string, unknown>;
           // 第四十九阶段：对话流降噪
           // 1) 小议的按键卡片不再进聊天流（入口统一放在右栏工具）
@@ -4449,7 +4451,7 @@ export function RoomClient({
                     </span>
                     <span className="text-xs text-black/50">理由：{String(payload.reasons ?? "")}</span>
                     <span className="rounded-full border border-orange-200 px-1.5 py-0.5 text-[10px] text-orange-700">
-                      快速表态
+                      立场卡 · 快速
                     </span>
                   </div>
                 ) : message.message_type === "position_card" ? (
@@ -4710,7 +4712,7 @@ export function RoomClient({
           className="mt-5 rounded-2xl border border-stone-100 bg-white/95 p-3 shadow-[0_1px_3px_rgba(15,23,42,0.05)]"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-stone-500">本阶段任务</span>
+            <span className="text-[11px] font-medium text-stone-500">本步任务</span>
             <span className="text-[11px] text-stone-400">
               {stageTasks.filter((task) => task.done).length}/{stageTasks.length} 完成
             </span>

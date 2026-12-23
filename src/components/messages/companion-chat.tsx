@@ -5,6 +5,13 @@ import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
 import { AgentActionCard } from "@/components/agent/action-card";
 import { PointsToolCard } from "@/components/agent/points-tool";
 import type { ActionCard, AgentId } from "@/lib/agent-router";
+import { AGENT_PROFILES } from "@/lib/agent-router";
+import {
+  agentEntryEnabled,
+  callAgentEntry,
+  toLegacyReply,
+  type LegacyEntryMeta,
+} from "@/lib/agent-entry-client";
 import { detectPersonalStruggle } from "@/lib/behavior-intel";
 import { sourceLabel, type AgentReplySource } from "@/lib/agent-source";
 import {
@@ -27,6 +34,8 @@ interface ThreadMessage {
   notice?: string | null;
   retryable?: boolean;
   retryText?: string;
+  meta?: LegacyEntryMeta & { source: "rule" | "ai"; latencyMs?: number };
+  clarifyQuestion?: string | null;
   routing?: {
     intent_label?: string;
     community_name?: string | null;
@@ -73,6 +82,19 @@ const AGENT_LABEL: Record<string, string> = {
   companion: "小议 · 私聊",
 };
 
+function entryMetaLabel(agent: AgentId | undefined, meta: NonNullable<ThreadMessage["meta"]>): string {
+  const name = AGENT_PROFILES[agent ?? "companion"]?.name ?? "议小伴";
+  const route = meta.source === "rule" ? "规则路由" : `模型判定 ${meta.confidence.toFixed(2)}`;
+  const latency = typeof meta.latencyMs === "number" ? ` · ${meta.latencyMs}ms` : "";
+  return `${name} · ${route}${latency}`;
+}
+
+function suggestionStrings(suggestions: Array<string | { question: string; options: string[] }>): string[] {
+  return suggestions.flatMap((item) => (typeof item === "string" ? [item] : item.options));
+}
+
+const COMPANION_THREAD_KEY = "yijian.companion.thread.v1";
+
 /** 我的议小伴私聊：只对当前用户可见，话术只填进输入框，绝不自动发送 */
 export function CompanionChat({
   tool = null,
@@ -94,6 +116,7 @@ export function CompanionChat({
       suggestions: ["我不知道怎么开口", "帮我查一下政策依据", "看一个本小区的相似判例"],
     },
   ]);
+  const [threadHydrated, setThreadHydrated] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [cardBusy, setCardBusy] = useState<string | null>(null);
@@ -108,6 +131,39 @@ export function CompanionChat({
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [thread, busy]);
+
+  // 刷新后恢复本次会话的聊天记录（仅当前标签页，不跨用户共享）
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(COMPANION_THREAD_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          const restored = parsed.filter(
+            (item): item is ThreadMessage =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              typeof (item as ThreadMessage).id === "string" &&
+              ((item as ThreadMessage).role === "user" || (item as ThreadMessage).role === "assistant") &&
+              typeof (item as ThreadMessage).text === "string"
+          );
+          if (restored.length > 0) setThread(restored);
+        }
+      }
+    } catch {
+      // 忽略存储异常，保持默认欢迎语
+    }
+    setThreadHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!threadHydrated) return;
+    try {
+      window.sessionStorage.setItem(COMPANION_THREAD_KEY, JSON.stringify(thread.slice(-60)));
+    } catch {
+      // 忽略存储配额/隐私模式异常
+    }
+  }, [thread, threadHydrated]);
 
   // 第七十二阶段：主动接住只在关键节点私下提醒最多一次（带冷却），只停在确认卡
   useEffect(() => {
@@ -196,6 +252,34 @@ export function CompanionChat({
     if (!fromTool) setToolNotice(null);
     setThread((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: message }]);
     try {
+      if (agentEntryEnabled()) {
+        const startedAt = Date.now();
+        const entry = await callAgentEntry({
+          surface: "resident",
+          source: "companion",
+          text: message,
+          context: { kind: context.kind, id: context.id, label: context.label },
+        });
+        const latencyMs = Date.now() - startedAt;
+        if (entry) {
+          const legacy = toLegacyReply(entry);
+          setThread((prev) => [
+            ...prev,
+            {
+              id: `a-${Date.now()}`,
+              role: "assistant",
+              agent: legacy.agent,
+              text: legacy.text,
+              cards: legacy.cards,
+              suggestions: suggestionStrings(legacy.suggestions),
+              clarifyQuestion: entry.clarify?.question ?? null,
+              meta: { ...legacy.meta, source: legacy.source, latencyMs },
+              retryText: message,
+            },
+          ]);
+          return;
+        }
+      }
       const response = await fetch("/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -453,19 +537,33 @@ export function CompanionChat({
                     ))}
                   </div>
                 )}
-                {capabilitiesOpen && item.suggestions && item.suggestions.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {item.suggestions.map((suggestion) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        onClick={() => void send(suggestion)}
-                        className="rounded-full border border-orange-200 bg-orange-50/60 px-2.5 py-1 text-[11px] text-orange-800 transition hover:bg-orange-100"
-                      >
-                        {suggestion}
-                      </button>
-                    ))}
-                  </div>
+                {(capabilitiesOpen || item.clarifyQuestion) &&
+                  item.suggestions &&
+                  item.suggestions.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {item.clarifyQuestion && (
+                        <p className="w-full text-[11px] leading-4 text-stone-500">{item.clarifyQuestion}</p>
+                      )}
+                      {item.suggestions.map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          onClick={() => void send(suggestion)}
+                          className="rounded-full border border-orange-200 bg-orange-50/60 px-2.5 py-1 text-[11px] text-orange-800 transition hover:bg-orange-100"
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                {item.role === "assistant" && item.meta && (
+                  <p
+                    data-testid="companion-entry-meta"
+                    title={item.meta.steps.map((step) => step.summary).join("\n")}
+                    className="mt-1 text-[11px] text-black/40"
+                  >
+                    {entryMetaLabel(item.agent, item.meta)}
+                  </p>
                 )}
               </div>
             </div>
