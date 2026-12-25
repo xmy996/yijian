@@ -12,11 +12,14 @@ import {
 } from "../agent-router.ts";
 import { chatJsonDetailed } from "../llm.ts";
 import { attachHandoffToCards, recordIssueLaunchFlow } from "./handoff-flow.ts";
+import { recordHandoffOnce, type HandoffAgent } from "../agent-handoff.ts";
+import { relayForScene } from "../service-relay.ts";
 import {
   normalizeEntryText,
   type AgentRunRow,
   type AgentStep,
   type EntryClarify,
+  type EntryHandoff,
   type EntryRequest,
   type EntryResponse,
 } from "../agent-entry-types.ts";
@@ -52,6 +55,49 @@ export const AGENT_SCENES: AgentScene[] = [
 const MODEL_CONFIDENCE_THRESHOLD = 0.65;
 const MODEL_TIMEOUT_MS = 4000;
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** agent_handoffs 只接受这六个智能体；议管家没有议题上下文时不落库 */
+const RELAY_DB_AGENTS: HandoffAgent[] = ["xiaoyi", "companion", "director", "knowledge", "compliance", "fidelity"];
+
+/**
+ * 服务窗交接落库：只有已有议题且两端都是既有智能体时才写。
+ * 失败不影响本次响应，前台照常显示交接票。
+ */
+async function persistServiceHandoff(
+  admin: Admin,
+  params: { communityId: string; issueId: string; runId: string; handoff: EntryHandoff }
+): Promise<EntryHandoff> {
+  const { handoff } = params;
+  if (!RELAY_DB_AGENTS.includes(handoff.from as HandoffAgent) || !RELAY_DB_AGENTS.includes(handoff.to as HandoffAgent)) {
+    return { ...handoff, handoff_id: null };
+  }
+  try {
+    const record = await recordHandoffOnce(
+      admin,
+      {
+        communityId: params.communityId,
+        issueId: params.issueId,
+        runId: params.runId,
+        fromAgent: handoff.from as HandoffAgent,
+        toAgent: handoff.to as HandoffAgent,
+        triggerEvent: handoff.trigger,
+        reason: handoff.reason,
+        payload: {
+          summary: handoff.summary,
+          next_action: handoff.next_action,
+          matter: handoff.matter ?? null,
+          source: "service",
+        },
+      },
+      `service:${handoff.trigger}`,
+      12
+    );
+    return { ...handoff, handoff_id: record?.id ?? null };
+  } catch (error) {
+    console.error("[entry] service handoff persist failed", error);
+    return { ...handoff, handoff_id: null };
+  }
+}
 
 const CLASSIFIER_SYSTEM = [
   "你是“议见”社区议事平台统一入口的意图分类器。",
@@ -358,6 +404,18 @@ export async function handleAgentEntry(
     attachHandoffToCards(cards, flow.handoffId, flow.handoffIds);
   }
 
+  // 服务窗接力：按真实场景算出下一棒；没有议题时只在响应里给交接票，不写库
+  let handoff: EntryHandoff | null = null;
+  if (source === "service" && !clarify) {
+    handoff = relayForScene(scene, { from: request.waiter_id ?? "xiaoyi", matter: text });
+    if (handoff && issueId && communityId) {
+      handoff = await persistServiceHandoff(admin, { communityId, issueId, runId, handoff });
+    } else if (handoff) {
+      // 没有议题上下文：只在响应里给交接票，明确不带数据库记录
+      handoff = { ...handoff, handoff_id: null };
+    }
+  }
+
   return {
     run_id: runId,
     scene,
@@ -367,5 +425,6 @@ export async function handleAgentEntry(
     cards,
     steps,
     clarify,
+    ...(handoff ? { handoff } : {}),
   };
 }

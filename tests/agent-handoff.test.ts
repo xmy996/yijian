@@ -163,9 +163,21 @@ function input(overrides: Partial<HandoffInput> = {}): HandoffInput {
   };
 }
 
-test("常量：7 个交接角色与 5 个触发事件中文标签齐全", () => {
+test("常量：7 个交接角色与触发事件中文标签齐全（含服务窗接力）", () => {
   assert.deepEqual(HANDOFF_AGENTS, ["xiaoyi", "companion", "director", "knowledge", "compliance", "fidelity", "human"]);
-  assert.equal(Object.keys(TRIGGER_LABELS).length, 5);
+  for (const trigger of [
+    "issue_launch_requested",
+    "precedent_lookup_done",
+    "issue_create_confirm",
+    "redline_blocked_before_close",
+    "task_overdue_detected",
+    "kb_query_requested",
+    "compliance_check_requested",
+    "fidelity_check_requested",
+    "companion_draft_requested",
+  ]) {
+    assert.ok(TRIGGER_LABELS[trigger], `${trigger} 缺中文标签`);
+  }
   for (const label of Object.values(TRIGGER_LABELS)) assert.ok(label.length > 0);
 });
 

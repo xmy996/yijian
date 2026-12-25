@@ -886,3 +886,11 @@ html.senior-mode .speak-button {
   }
 }
 
+/* 服务窗白名单动作：高亮 data-agent-target 指向的元素（只做视觉提示，不触发点击） */
+.yj-agent-highlight {
+  outline: 2px solid #ff7a45 !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(255, 122, 69, 0.18) !important;
+  transition: box-shadow 0.2s ease, outline-color 0.2s ease;
+}
+

@@ -1,6 +1,9 @@
-import { redirect } from "next/navigation";
+import { ServiceLobby } from "@/components/service/service-lobby";
 
-/** 第六十四阶段：首页即统一「消息」工作区（微信式主从结构），不再跳旧议题广场。 */
+/**
+ * 新首页：议见社区服务大厅。
+ * 不再强制跳登录或消息页——未登录先由议管家在门厅接待，登录后再进入社区的议事厅。
+ */
 export default function HomePage() {
-  redirect("/messages");
+  return <ServiceLobby />;
 }

@@ -5,7 +5,7 @@ import { OfflineBanner } from "@/components/offline-banner";
 import { GlobalToast } from "@/components/global-toast";
 import { PrivacyConsent } from "@/components/privacy-consent";
 import { MobileTabBar } from "@/components/mobile-tab-bar";
-import { GlobalGuide } from "@/components/global-guide";
+import { AgentServiceLayer } from "@/components/service/agent-service-layer";
 
 export const metadata: Metadata = {
   title: "议见 | 议见，直到谈拢",
@@ -31,7 +31,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <OfflineBanner />
         {children}
         <PrivacyConsent />
-        <GlobalGuide />
+        {/*
+          同一视口只允许一个智能体悬浮入口：全局服务窗上线后，
+          原 GlobalGuide（global-guide.tsx）不再渲染，避免两个悬浮头像同时出现。
+        */}
+        <AgentServiceLayer />
         <MobileTabBar />
         <GlobalToast />
       </body>

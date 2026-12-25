@@ -1,9 +1,21 @@
 import type { AgentId, AgentScene, AgentSurface, ActionCard, ActionCardKind } from "./agent-router.ts";
+import type { WaiterId } from "./agent-persona.ts";
 
 export const ENTRY_SURFACES: AgentSurface[] = ["resident", "management"];
 
-export const ENTRY_SOURCES = ["group", "companion", "room", "console", "demo"] as const;
+export const ENTRY_SOURCES = ["group", "companion", "room", "console", "demo", "service"] as const;
 export type EntrySource = (typeof ENTRY_SOURCES)[number];
+
+/** 前台岗位（含议管家）；只用于交接展示，不是 AgentId */
+export const ENTRY_WAITERS: WaiterId[] = [
+  "concierge",
+  "xiaoyi",
+  "companion",
+  "knowledge",
+  "compliance",
+  "fidelity",
+  "director",
+];
 
 export const MAX_ENTRY_TEXT_LENGTH = 500;
 
@@ -14,6 +26,20 @@ export interface EntryRequest {
   text: string;
   source: EntrySource;
   client_msg_id?: string | null;
+  /** 服务窗当前服务员（决定交接票的 from），缺省按小议处理 */
+  waiter_id?: WaiterId;
+}
+
+/** 交接票：只表达本次真实换岗，不含任何裁决性内容 */
+export interface EntryHandoff {
+  from: WaiterId;
+  to: WaiterId;
+  trigger: string;
+  reason: string;
+  summary: string;
+  next_action: { label: string; href?: string };
+  matter?: string;
+  handoff_id?: string | null;
 }
 
 export interface AgentStep {
@@ -35,6 +61,8 @@ export interface EntryResponse {
   cards: ActionCard[];
   steps: AgentStep[];
   clarify: EntryClarify | null;
+  /** 只在 source="service" 且真实换岗时返回 */
+  handoff?: EntryHandoff | null;
 }
 
 export interface AgentRunRow {
@@ -130,6 +158,9 @@ export function validateEntryRequest(input: unknown): EntryValidationResult {
   }
   if (typeof input.client_msg_id === "string" && input.client_msg_id.trim()) {
     value.client_msg_id = input.client_msg_id.trim().slice(0, 120);
+  }
+  if (typeof input.waiter_id === "string" && (ENTRY_WAITERS as string[]).includes(input.waiter_id)) {
+    value.waiter_id = input.waiter_id as WaiterId;
   }
   return { ok: true, value };
 }

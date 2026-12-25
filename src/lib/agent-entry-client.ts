@@ -1,11 +1,16 @@
 import type { AgentId, AgentScene, ActionCard } from "./agent-router.ts";
-import type { AgentStep, EntryClarify, EntryResponse } from "./agent-entry-types.ts";
+import type { EntryHandoff, AgentStep, EntryClarify, EntryResponse } from "./agent-entry-types.ts";
+import type { WaiterId } from "./agent-persona.ts";
 
 export interface EntryCallParams {
   surface: "resident" | "management";
-  source: "companion" | "console";
+  source: "companion" | "console" | "service";
   text: string;
   context?: Record<string, unknown>;
+  /** 服务窗当前服务员；只影响交接票的 from，不改变路由 */
+  waiter_id?: WaiterId;
+  /** 议题页调用时可带上，交接记录据此决定是否落库 */
+  issue_id?: string;
 }
 
 export interface LegacyEntryMeta {
@@ -28,9 +33,50 @@ export interface LegacyEntryReply {
 
 const ENTRY_TIMEOUT_MS = 15000;
 
+const WAITER_IDS: WaiterId[] = [
+  "concierge",
+  "xiaoyi",
+  "companion",
+  "knowledge",
+  "compliance",
+  "fidelity",
+  "director",
+];
+
 /** 一键关闭统一入口，回退旧 /api/agent 接口 */
 export function agentEntryEnabled(): boolean {
   return process.env.NEXT_PUBLIC_AGENT_ENTRY !== "off";
+}
+
+function isWaiterId(value: unknown): value is WaiterId {
+  return typeof value === "string" && (WAITER_IDS as string[]).includes(value);
+}
+
+/** 交接票解析：字段不全或岗位不认识时返回 null，不把半截数据交给界面 */
+export function parseEntryHandoff(raw: unknown): EntryHandoff | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  if (!isWaiterId(data.from) || !isWaiterId(data.to)) return null;
+  if (typeof data.trigger !== "string" || !data.trigger.trim()) return null;
+  if (typeof data.reason !== "string" || !data.reason.trim()) return null;
+  if (typeof data.summary !== "string" || !data.summary.trim()) return null;
+  const action = data.next_action;
+  if (!action || typeof action !== "object") return null;
+  const actionData = action as Record<string, unknown>;
+  if (typeof actionData.label !== "string" || !actionData.label.trim()) return null;
+  return {
+    from: data.from,
+    to: data.to,
+    trigger: data.trigger.trim().slice(0, 80),
+    reason: data.reason.trim().slice(0, 200),
+    summary: data.summary.trim().slice(0, 400),
+    next_action: {
+      label: actionData.label.trim().slice(0, 40),
+      ...(typeof actionData.href === "string" && actionData.href.startsWith("/") ? { href: actionData.href } : {}),
+    },
+    ...(typeof data.matter === "string" ? { matter: data.matter.slice(0, 60) } : {}),
+    handoff_id: typeof data.handoff_id === "string" ? data.handoff_id : null,
+  };
 }
 
 /**
@@ -55,6 +101,8 @@ export async function callAgentEntry(
         source: params.source,
         text: params.text,
         ...(params.context ? { context: params.context } : {}),
+        ...(params.waiter_id ? { waiter_id: params.waiter_id } : {}),
+        ...(params.issue_id ? { issue_id: params.issue_id } : {}),
       }),
       signal: controller.signal,
     });
@@ -71,7 +119,7 @@ export async function callAgentEntry(
     ) {
       return null;
     }
-    return {
+    const base: EntryResponse = {
       run_id: value.run_id,
       scene: value.scene as AgentScene,
       agent: value.agent as AgentId,
@@ -81,6 +129,8 @@ export async function callAgentEntry(
       steps: Array.isArray(value.steps) ? (value.steps as AgentStep[]) : [],
       clarify: value.clarify ?? null,
     };
+    const handoff = parseEntryHandoff((value as { handoff?: unknown }).handoff);
+    return handoff ? { ...base, handoff } : base;
   } catch {
     return null;
   } finally {

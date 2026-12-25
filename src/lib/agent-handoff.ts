@@ -30,6 +30,16 @@ export const TRIGGER_LABELS: Record<string, string> = {
   issue_create_confirm: "确认创建议题",
   redline_blocked_before_close: "结案前红线拦截",
   task_overdue_detected: "逾期催办",
+  kb_query_requested: "查依据",
+  precedent_lookup_requested: "查判例",
+  compliance_check_requested: "红线自查",
+  fidelity_check_requested: "履约登记",
+  companion_draft_requested: "私下起草",
+  companion_template_requested: "话术草稿",
+  position_draft_requested: "立场卡起草",
+  console_overdue_requested: "主任督办转履约",
+  console_redline_requested: "主任转合规",
+  console_verify_requested: "主任转待核实",
 };
 
 export type HandoffStatus = "pending" | "confirmed" | "rejected" | "executed" | "skipped";

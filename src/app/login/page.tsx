@@ -89,7 +89,7 @@ export default function LoginPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [doneText, setDoneText] = useState("");
   const [doneJoined, setDoneJoined] = useState(false);
-  const [redirectTo, setRedirectTo] = useState("/");
+  const [redirectTo, setRedirectTo] = useState("/messages");
   const [wechat, setWechat] = useState(false);
   const [wechatNickname, setWechatNickname] = useState("");
   const [wechatPhone, setWechatPhone] = useState("");
@@ -110,7 +110,8 @@ export default function LoginPage() {
 
   useEffect(() => {
     const target = new URLSearchParams(window.location.search).get("redirectTo");
-    setRedirectTo(safeRedirectPath(target));
+    // 尊重 redirectTo；没有就默认进议事厅（/messages），不回到大厅原地打转
+    setRedirectTo(safeRedirectPath(target, "/messages"));
     setWechat(isWeChatUA(window.navigator.userAgent) || new URLSearchParams(window.location.search).get("wechat") === "1");
     fetch("/api/public/issues", { cache: "no-store" })
       .then(async (response) => (response.ok ? await response.json() : null))
@@ -263,9 +264,15 @@ export default function LoginPage() {
     return null;
   }
 
+  /** 登录成功后的去向：无 redirectTo（默认 /messages）时进社区大群，其余按 redirectTo 回跳 */
+  function afterLoginTarget(): string {
+    if (redirectTo === "/" || redirectTo === "/messages") return "/messages?c=community";
+    return redirectTo;
+  }
+
   async function finishAfterAuth(intent: PendingIntent | null) {
     if (!intent) {
-      router.replace(redirectTo === "/" ? "/messages?c=community" : redirectTo);
+      router.replace(afterLoginTarget());
       router.refresh();
       return;
     }
@@ -303,7 +310,7 @@ export default function LoginPage() {
         return;
       }
       if (bypassGuide) {
-        router.replace(redirectTo === "/" ? "/messages" : redirectTo);
+        router.replace(afterLoginTarget());
         router.refresh();
         return;
       }
@@ -401,7 +408,7 @@ export default function LoginPage() {
       const supabase = createClient();
       const { error } = await supabase.auth.signInWithPassword({ email: payload.email, password: payload.password });
       if (error) throw new Error(`自动登录失败：${error.message}`);
-      enterRoom(redirectTo === "/" ? "/messages?c=community" : redirectTo);
+      enterRoom(afterLoginTarget());
     } catch (error) {
       setWechatMessage(error instanceof Error ? error.message : "极速进入失败");
     } finally {
@@ -454,7 +461,7 @@ export default function LoginPage() {
           <div className="flex items-start gap-2.5">
             <XiaoyiFace size={44} state={step === "done" ? "speaking" : "listening"} />
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-orange-800">小议 · 前台管家（未登录也能先聊）</p>
+              <p className="text-[11px] font-medium text-orange-800">议管家 · 登记处（先接待，再登记）</p>
               <p
                 data-testid="butler-speech"
                 className="mt-1 rounded-2xl rounded-tl-md bg-white px-3 py-2 text-sm leading-6 text-stone-700 ring-1 ring-orange-100"
@@ -568,7 +575,7 @@ export default function LoginPage() {
                   className="w-full rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm outline-none placeholder:text-stone-400 focus:border-orange-400"
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-stone-400">{searching ? "小议正在翻小区名录…" : `找到 ${results.length} 个小区`}</span>
+                  <span className="text-[10px] text-stone-400">{searching ? "议管家正在翻小区名录…" : `找到 ${results.length} 个小区`}</span>
                   <button
                     type="button"
                     data-testid="butler-create-toggle"
@@ -753,7 +760,7 @@ export default function LoginPage() {
                         data-testid="butler-email-hint"
                         className={`mt-1 text-[10px] leading-4 ${validateEmailInput(email).ok ? "text-teal-700" : "text-orange-800"}`}
                       >
-                        小议：{emailHint}
+                        议管家：{emailHint}
                       </p>
                     )}
                   </div>
@@ -779,7 +786,7 @@ export default function LoginPage() {
                         data-testid="butler-password-hint"
                         className={`mt-1 text-[10px] leading-4 ${validatePasswordInput(password).ok ? "text-teal-700" : "text-orange-800"}`}
                       >
-                        小议：{passwordHint}
+                        议管家：{passwordHint}
                       </p>
                     )}
                   </div>
@@ -803,7 +810,7 @@ export default function LoginPage() {
                   </div>
                 </form>
                 <p className="text-[10px] leading-4 text-stone-400">
-                  小议只负责提示与整理，不替你同意任何条款，也不会把你自动加入阳光花园。
+                  议管家只负责提示与整理，不替你同意任何条款，也不会把你自动加入阳光花园。
                 </p>
               </div>
             )}
@@ -836,7 +843,7 @@ export default function LoginPage() {
 
             {message && (
               <p data-testid="butler-auth-error" className="mt-2.5 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                小议：{message}
+                议管家：{message}
               </p>
             )}
           </div>

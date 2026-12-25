@@ -48,6 +48,7 @@ export function MobileTabBar() {
   }, [keyboardOffset]);
 
   // 拉取登录态与角色，决定 Tab 与治理台入口
+  // 路由切换时重新读登录态：底部栏在根布局常驻，登录/登出后不能停留在旧状态
   useEffect(() => {
     let active = true;
     void fetch("/api/session", { cache: "no-store" })
@@ -68,7 +69,7 @@ export function MobileTabBar() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [pathname]);
 
   // 只有真正渲染底部栏的路由才预留 body 底部留白，避免治理台/登录页多出空白
   useEffect(() => {
@@ -84,19 +85,29 @@ export function MobileTabBar() {
   // 聊天页内不显示治理台悬浮入口，避免压住发送键；管理角色可从「我的」进入主任台
   const inRoom = pathname.startsWith("/issue/") || pathname === "/messages";
   const hideManagementFab = inRoom || pathname === "/issues" || pathname === "/community";
+  // 未登录第一项是「大厅」（/），已登录仍是「消息」（/messages）
+  const firstTab = loggedIn
+    ? {
+        key: "messages",
+        href: "/messages",
+        label: "消息",
+        icon: RoomIcon,
+        active:
+          pathname === "/messages" ||
+          pathname === "/issues" ||
+          pathname === "/community" ||
+          pathname === "/me/companion" ||
+          pathname.startsWith("/issue/"),
+      }
+    : {
+        key: "lobby",
+        href: "/",
+        label: "大厅",
+        icon: LobbyIcon,
+        active: pathname === "/",
+      };
   const tabs = [
-    {
-      key: "messages",
-      href: loggedIn ? "/messages" : "/login?redirectTo=%2Fmessages",
-      label: "消息",
-      icon: RoomIcon,
-      active:
-        pathname === "/messages" ||
-        pathname === "/issues" ||
-        pathname === "/community" ||
-        pathname === "/me/companion" ||
-        pathname.startsWith("/issue/"),
-    },
+    firstTab,
     {
       key: "me",
       // 第七十五阶段：无论登录态是否加载完成，点“我的”都先到 /me；未登录会带 redirectTo=/me 去登录，避免误跳回消息页
@@ -157,6 +168,17 @@ function RoomIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
       <path d="M21 12a8 8 0 0 1-11.3 7.3L4 21l1.7-5.7A8 8 0 1 1 21 12Z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** 大厅图标：门厅/屋檐，未登录第一项 */
+function LobbyIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M3 10.5 12 4l9 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M5.5 10v9h13v-9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10 19v-5h4v5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

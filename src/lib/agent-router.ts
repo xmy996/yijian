@@ -221,7 +221,7 @@ export type AgentSurface = "resident" | "management";
 
 const RESIDENT_RULES: Array<{ pattern: RegExp; scene: AgentScene; label: string }> = [
   { pattern: /(判例|案例|别人|相似|全国|复刻)/, scene: "precedent_lookup", label: "案例/判例" },
-  { pattern: /(查依据|依据|政策|法规|规定|条例|合法|规范|程序层|能不能做|什么规定)/, scene: "kb_query", label: "查依据" },
+  { pattern: /(查依据|依据|政策|法规|规定|条例|合法|规范|程序层|能不能做|什么规定|维修基金|维修资金|专项维修|能不能用)/, scene: "kb_query", label: "查依据" },
   { pattern: /(履约|承诺|兑现|台账|逾期|我答应|任务进度|我的任务)/, scene: "fidelity_check", label: "履约" },
   { pattern: /(合规|红线|双过半|表决|纪要|留痕|审计|证据)/, scene: "compliance_check", label: "合规" },
   { pattern: /(怎么写|怎么开口|话术|不知道|帮我组织|帮我写|被怼|委屈|不敢说|犹豫|模板)/, scene: "personal_template", label: "话术模板" },

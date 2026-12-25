@@ -134,6 +134,7 @@ import { SharePosterButton } from "@/components/room/share-poster";
 import { AiDisclaimer, KbSourceNote, RealtimeBanner } from "@/components/room/trust-notes";
 import { useDraftAutosave, clearDraft } from "@/lib/use-draft-autosave";
 import { useKeyboardOffset } from "@/lib/use-keyboard-offset";
+import { SERVICE_LAYER_ENABLED } from "@/lib/agent-persona";
 import { useSpeech } from "@/lib/use-speech";
 import { isAssistantDirected } from "@/lib/intent-router";
 import type { ActionCard } from "@/lib/agent-router";
@@ -506,6 +507,17 @@ export function RoomClient({
 
   // 移动端软键盘上浮 + 输入草稿本地防丢
   const keyboardOffset = useKeyboardOffset();
+  // 全局服务窗在议题页只做统一入口：点击后打开既有议小伴抽屉（带当前 issueId 上下文），不另造对话
+  useEffect(() => {
+    const openCompanion = () => {
+      setRightOpen(false);
+      setCompanionQuote(null);
+      setCompanionStartMode("advise");
+      setCompanionOpen(true);
+    };
+    window.addEventListener("yijian:open-room-drawer", openCompanion);
+    return () => window.removeEventListener("yijian:open-room-drawer", openCompanion);
+  }, []);
   // 手机端：右抽屉打开或键盘弹起时隐藏悬浮球，避免遮挡面板与输入框
   const mascotHidden = projector || (!isDesktop && (rightOpen || keyboardOffset > 0));
   const messageDraftKey = `yijian.draft.${issueId}.message`;
@@ -5448,7 +5460,7 @@ export function RoomClient({
         </div>
       )}
 
-      {!mascotHidden && (
+      {!mascotHidden && !SERVICE_LAYER_ENABLED && (
         <XiaoyiMascot
           state={mascotState}
           dot={xiaoyiDot}

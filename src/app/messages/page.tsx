@@ -22,6 +22,7 @@ import {
   type ContextOption,
 } from "@/lib/companion-context";
 import { TodayButler } from "@/components/messages/today-butler";
+import { ResumeCaseCard } from "@/components/service/resume-case-card";
 import { IncomingInvites } from "@/components/messages/incoming-invites";
 import { IssueInviteButton } from "@/components/messages/issue-invite-button";
 import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
@@ -532,6 +533,7 @@ export default function MessagesPage() {
               type="button"
               onClick={() => setShowCreate((prev) => !prev)}
               data-testid="new-issue-button"
+              data-agent-target="new-issue"
               aria-expanded={showCreate}
               className="shrink-0 rounded-full bg-[#FF7A45] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#ff8a5c]"
             >
@@ -545,6 +547,8 @@ export default function MessagesPage() {
               if (issueId) selectConversation(issueId);
             }}
           />
+
+          <ResumeCaseCard className="mx-3 mt-2" />
 
           <TodayButler />
 

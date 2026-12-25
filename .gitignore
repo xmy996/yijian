@@ -8,3 +8,6 @@ out/
 *.log
 .DS_Store
 supabase/.temp/
+
+# 大赛提交物料（含大视频与截图），不入公开仓库
+docs/大赛提交_*/

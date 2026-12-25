@@ -141,9 +141,10 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
     { href: "/me", label: "我的" },
   ];
 
-  const guestLinks = [
-    { href: "/login?redirectTo=%2Fmessages", label: "消息" },
-    { href: "/login?redirectTo=%2Fme", label: "我的" },
+  // 未登录：只保留「服务大厅」和「登录 / 注册」，其余入口不再强制跳登录
+  const guestLinks: Array<{ href: string; label: string; highlight?: boolean }> = [
+    { href: "/", label: "服务大厅" },
+    { href: "/login?redirectTo=%2Fmessages", label: "登录 / 注册", highlight: true },
   ];
 
   const links = loggedIn ? residentLinks : guestLinks;
@@ -190,29 +191,25 @@ export function AppNav({ mobileHidden = true }: { mobileHidden?: boolean }) {
               <NotificationBell />
               <UserMenu displayName={user.display_name} role={user.role} avatar={user.avatar} />
             </>
-          ) : (
-            !loading && (
-              <Link
-                href="/login"
-                data-testid="nav-login-entry"
-                className="rounded-full bg-[#FF7A45] px-4 py-1.5 text-xs font-medium text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#ff8a5c]"
-              >
-                登录 / 注册
-              </Link>
-            )
-          )}
+          ) : null}
         </div>
         <nav className="order-3 w-full sm:order-2 sm:ml-auto sm:w-auto">
           <div className="flex flex-wrap items-center gap-0.5 text-sm">
             {links.map((link) => {
               const active = isActive(link.href);
+              const highlight = "highlight" in link && link.highlight;
               return (
                 <Link
                   key={link.href}
                   href={link.href}
+                  data-testid={link.href === "/login?redirectTo=%2Fmessages" ? "nav-login-entry" : undefined}
                   aria-current={active ? "page" : undefined}
                   className={`rounded-full px-3 py-1.5 transition ${
-                    active ? "bg-orange-50 font-medium text-orange-700" : "text-stone-600 hover:bg-orange-50 hover:text-orange-700"
+                    highlight
+                      ? "bg-[#FF7A45] font-medium text-white shadow-sm hover:bg-[#ff8a5c]"
+                      : active
+                        ? "bg-orange-50 font-medium text-orange-700"
+                        : "text-stone-600 hover:bg-orange-50 hover:text-orange-700"
                   }`}
                 >
                   {link.label}

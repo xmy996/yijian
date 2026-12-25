@@ -5,6 +5,7 @@ import {
   ACTION_CARD_TONE_STYLE,
   type ActionCard,
 } from "@/lib/agent-router";
+import { getWaiterProfile } from "@/lib/agent-persona";
 import { XiaoyiFace } from "@/components/room/xiaoyi-mascot";
 
 const KIND_LABEL: Record<ActionCard["kind"], string> = {
@@ -48,6 +49,8 @@ export function AgentActionCard({ card, onConfirm, onAcknowledge, busy = false, 
   const primary = card.primary;
   const secondary = card.secondary;
   const confirmMode = card.requires_confirmation && Boolean(onConfirm);
+  // 卡片归属人：知识判例的卡就写“知识判例”，不一律挂小议的名字
+  const speaker = getWaiterProfile(card.agent);
 
   return (
     <article
@@ -57,8 +60,12 @@ export function AgentActionCard({ card, onConfirm, onAcknowledge, busy = false, 
     >
       <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
         <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${style.chip}`}>
-          <XiaoyiFace size={16} state="idle" />
-          小议
+          {speaker.id === "xiaoyi" ? (
+            <XiaoyiFace size={16} state="idle" />
+          ) : (
+            <span aria-hidden>{speaker.emoji}</span>
+          )}
+          {speaker.name}
         </span>
         <span className="rounded-full bg-white/80 px-2 py-0.5 text-stone-600 ring-1 ring-stone-200/70">
           {KIND_LABEL[card.kind] ?? card.kind}
